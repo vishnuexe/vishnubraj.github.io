@@ -1,8 +1,15 @@
 {
-  "updated": "2026-12-06",
+  "updated": "2026-12-13",
   "source": "letterboxd",
   "user": "vishnuexe",
   "items": [
+    {
+      "title": "The Odyssey",
+      "year": "2026",
+      "rating": 5.0,
+      "poster": "https://a.ltrbxd.com/resized/film-poster/1/2/5/5/3/9/4/1255394-the-odyssey-2026-0-600-0-900-crop.jpg?v=1eed046d0c",
+      "url": "https://letterboxd.com/vishnuexe/film/the-odyssey-2026/"
+    },
     {
       "title": "Ramayana: Rise of a Legend",
       "year": "2026",
@@ -65,13 +72,6 @@
       "rating": 2.0,
       "poster": "https://a.ltrbxd.com/resized/film-poster/9/7/6/4/1/9/976419-backrooms-2026-0-600-0-900-crop.jpg?v=f7a99e3fc8",
       "url": "https://letterboxd.com/vishnuexe/film/backrooms-2026/"
-    },
-    {
-      "title": "Drishyam 3",
-      "year": "2026",
-      "rating": 3.0,
-      "poster": "https://a.ltrbxd.com/resized/film-poster/7/6/2/4/5/4/762454-drishyam-3-0-600-0-900-crop.jpg?v=274483966a",
-      "url": "https://letterboxd.com/vishnuexe/film/drishyam-3/"
     }
   ]
 }
