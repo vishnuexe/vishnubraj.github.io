@@ -366,7 +366,7 @@ footer{margin-top:clamp(6rem,12vw,9rem); padding:2.4rem 0 1rem; border-top:1px s
 .x{flex:none; background:rgba(0,255,65,.06); border:1px solid var(--line-2); color:var(--text); width:34px; height:34px; border-radius:9px; cursor:pointer; font-size:1rem; line-height:1;}
 .x:hover{border-color:var(--accent); color:var(--accent);}
 
-.map-body{display:grid; grid-template-columns:1fr 280px; min-height:0; flex:1;}
+.map-body{display:grid; grid-template-columns:1fr 320px; min-height:0; flex:1;}
 .map{min-height:62vh; width:100%; background:#000; position:relative;}
 .map .loading{position:absolute; inset:0; display:grid; place-items:center; font-family:var(--mono); font-size:.85rem; color:var(--muted);}
 .routes-list{list-style:none; border-left:1px solid var(--line); overflow-y:auto; padding:.6rem; display:flex; flex-direction:column; gap:.3rem;}
@@ -376,6 +376,12 @@ footer{margin-top:clamp(6rem,12vw,9rem); padding:2.4rem 0 1rem; border-top:1px s
 .routes-list i{grid-row:span 2; align-self:center; width:14px; height:4px; border-radius:2px;}
 .routes-list b{font-weight:500; font-size:.9rem; color:var(--head);}
 .routes-list small{font-family:var(--mono); font-size:.72rem; color:var(--faint);}
+.routes-list li{display:flex; gap:.3rem; align-items:stretch;}
+.routes-list li > button[data-r]{flex:1; min-width:0;}
+.routes-list button.play{all:unset; box-sizing:border-box; flex:none; align-self:center; display:grid; place-items:center; height:34px; padding:0 .8rem; white-space:nowrap; border-radius:12px; font-family:var(--mono); font-size:.74rem; font-weight:700; color:#000; background:var(--accent); cursor:pointer; box-shadow:0 0 10px rgba(0,255,65,.35); transition:filter .2s, transform .2s;}
+.routes-list button.play:hover, .routes-list button.play:focus-visible{filter:brightness(1.15); transform:scale(1.04);}
+.routes-list .game-cta{display:block; padding:.75rem .8rem; margin-bottom:.2rem; border-radius:12px; border:1px dashed var(--line-2); background:rgba(0,255,65,.05); font-size:.8rem; color:var(--muted); line-height:1.45;}
+.routes-list .game-cta b{display:block; font-family:var(--display); font-size:1rem; color:var(--head); margin-bottom:.15rem;}
 .routes-list .all{font-family:var(--mono); font-size:.76rem; color:var(--accent); grid-template-columns:1fr; text-align:center; border:1px dashed var(--line-2); margin-top:.3rem;}
 .leaflet-tile-pane{filter:grayscale(1) invert(1) sepia(1) hue-rotate(70deg) saturate(2.6) brightness(.75) contrast(1.1);}
 .leaflet-container{font-family:var(--mono); background:#000;}
@@ -389,10 +395,11 @@ footer{margin-top:clamp(6rem,12vw,9rem); padding:2.4rem 0 1rem; border-top:1px s
 @media (max-width:760px){
   .modal{padding:.5rem;}
   .map-body{grid-template-columns:1fr;}
-  .map{min-height:52vh;}
+  .map{min-height:44vh;}
   .routes-list{border-left:0; border-top:1px solid var(--line); flex-direction:row; overflow-x:auto; overflow-y:hidden;}
   .routes-list li{flex:none;}
-  .routes-list button{width:auto; min-width:180px;}
+  .routes-list button[data-r]{width:auto; min-width:170px;}
+  .routes-list .game-cta{flex:none; width:230px; white-space:normal;}
 }
 
 /* terminal */
@@ -484,7 +491,7 @@ footer{margin-top:clamp(6rem,12vw,9rem); padding:2.4rem 0 1rem; border-top:1px s
         <div class="n">Driving</div>
         <div class="d">Long drives, open roads, mostly across Kerala and the Nilgiris.</div>
         <div class="route-pills" aria-hidden="true"><span>Munnar</span><span>Wayanad</span><span>Ooty</span><span>Valparai</span><span>Palakkayam Thattu</span></div>
-        <div class="cta">Open my routes →</div>
+        <div class="cta">Open my routes · or drive them 🎮 →</div>
       </div>
 
       <a class="card tile" href="#films" id="tile-films">
@@ -970,10 +977,19 @@ function loadLeaflet() {
     s.onload = res; s.onerror = () => { leafletP = null; s.remove(); rej(); }; document.head.appendChild(s);
   });
 }
+let gameP = null;
+function loadGame() {
+  if (window.DriveGame) return Promise.resolve();
+  return gameP || (gameP = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'assets/drive-game.js?v=4';
+    s.onload = res; s.onerror = () => { gameP = null; s.remove(); rej(); }; document.head.appendChild(s);
+  }));
+}
 const drive = (function () {
   const mapEl = $('#drive-map'), list = $('#drive-list'), total = $('#drive-total');
-  let map = null, built = false; const lines = [], km = [];
-  list.innerHTML = ROUTES.map((r, i) => `<li><button type="button" data-r="${i}" aria-pressed="false"><i style="background:${r.color}"></i><b>${r.label}</b><small id="rd-${i}">routing…</small></button></li>`).join('')
+  let map = null, built = false; const lines = [], km = [], geo = [];
+  list.innerHTML = `<li class="game-cta"><b>🎮 Drive them yourself</b>Hit ▶ on any road to drive a replica of it, with the real bends, climbs and hairpins.</li>`
+    + ROUTES.map((r, i) => `<li><button type="button" data-r="${i}" aria-pressed="false"><i style="background:${r.color}"></i><b>${r.label}</b><small id="rd-${i}">routing…</small></button><button type="button" class="play" data-play="${i}" aria-label="Drive ${r.label} in the driving game" title="Drive this road">▶ Drive</button></li>`).join('')
     + `<li><button type="button" class="all" data-r="all">Show all routes</button></li>`;
   function focusRoute(i) {
     if (!map) return;
@@ -982,7 +998,19 @@ const drive = (function () {
     if (i === 'all') map.flyToBounds(Object.values(P).map(p => p.ll), { padding: [30, 30], duration: reduce ? 0 : .8 });
     else if (lines[i]) { lines[i].bringToFront(); map.flyToBounds(lines[i].getBounds(), { padding: [40, 40], duration: reduce ? 0 : .8 }); }
   }
-  list.addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; focusRoute(b.dataset.r === 'all' ? 'all' : Number(b.dataset.r)); });
+  list.addEventListener('click', e => {
+    const p = e.target.closest('button[data-play]'); if (p) { play(Number(p.dataset.play), p); return; }
+    const b = e.target.closest('button[data-r]'); if (!b) return; focusRoute(b.dataset.r === 'all' ? 'all' : Number(b.dataset.r));
+  });
+  function play(i, opener) {
+    const r = ROUTES[i]; if (!r) return;
+    opener && (opener.textContent = '…');
+    loadGame().then(() => {
+      opener && (opener.textContent = '▶ Drive');
+      window.DriveGame.start({ label: r.label, from: P[r.from], to: P[r.to], coords: geo[i], color: r.color, keepScrollLock: m.isOpen,
+        onExit: () => { if (opener && document.contains(opener)) opener.focus({ preventScroll: true }); } });
+    }).catch(() => { opener && (opener.textContent = '▶ Drive'); alert('The driving game could not load. Check your connection and try again.'); });
+  }
   function animate(line) {
     const p = line.getElement && line.getElement(); if (!p || reduce || !p.getTotalLength) return;
     const len = Math.ceil(p.getTotalLength()); p.style.setProperty('--len', len); p.classList.add('draw');
@@ -1007,7 +1035,7 @@ const drive = (function () {
           .then(res => res.json())
           .then(d => {
             if (d.code !== 'Ok' || !d.routes || !d.routes.length) throw 0;
-            const rt = d.routes[0]; add(rt.geometry.coordinates.map(c => [c[1], c[0]]), false);
+            const rt = d.routes[0]; geo[i] = rt.geometry.coordinates; add(rt.geometry.coordinates.map(c => [c[1], c[0]]), false);
             const k = rt.distance / 1000, h = rt.duration / 3600; km[i] = k;
             $('#rd-' + i).textContent = `${Math.round(k)} km · ~${h >= 1 ? Math.floor(h) + 'h ' : ''}${Math.round((h % 1) * 60)}m one way`;
             const sum = km.reduce((s, x) => s + (x || 0), 0);
@@ -1022,6 +1050,7 @@ const drive = (function () {
   card.addEventListener('click', m.open);
   card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); m.open(); } });
   card.addEventListener('pointerenter', () => { loadLeaflet().catch(() => {}); }, { once: true });
+  m.play = play;
   return m;
 })();
 
@@ -1054,6 +1083,10 @@ const term = (function () {
       const f = pool[(Math.random() * pool.length) | 0];
       print(`Try ${link(f.url, f.title)}${f.year ? ' (' + esc(f.year) + ')' : ''} — ${f.rating != null ? f.rating + '★' : 'unrated'}`); } },
     drive: { d: 'open the map of roads I\'ve driven', f: () => { print('opening map…', 'm'); later(() => { term.close(); drive.open(); }); } },
+    play: { d: 'drive one of my roads (play 1)', f: a => {
+      const n = parseInt(a[0], 10);
+      if (!n || !ROUTES[n - 1]) return print(ROUTES.map((r, i) => `  <span class="c">play ${i + 1}</span>  ${esc(r.label)}`).join('\n'));
+      print(`starting ${esc(ROUTES[n - 1].label)}…`, 'm'); later(() => { term.close(); drive.play(n - 1); }); } },
     rain: { d: 'rain on | off', f: a => { const v = a[0] ? a[0] !== 'off' : !rain.on; rain.set(v); print(`digital rain ${v ? 'on' : 'off'}`, 'm'); } },
     date: { d: 'local time here', f: () => print(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' }).format(new Date()) + ' IST') },
     blue: { d: 'back to research & work', f: () => { print('Waking up…', 'm'); setTimeout(() => location.href = 'index.html', 500); } },
@@ -1082,7 +1115,7 @@ const term = (function () {
       if (m.length) { e.preventDefault(); if (m.length === 1) input.value = m[0] + ' '; else print(m.join('  '), 'm'); }
     }
   });
-  $('#term-hint').innerHTML = ['help', 'whoami', 'films', 'recommend', 'drive', 'blue'].map(c => `<button type="button" data-c="${c}">${c}</button>`).join('');
+  $('#term-hint').innerHTML = ['help', 'whoami', 'films', 'recommend', 'play', 'blue'].map(c => `<button type="button" data-c="${c}">${c}</button>`).join('');
   $('#term-hint').addEventListener('click', e => { const b = e.target.closest('button[data-c]'); if (b) { run(b.dataset.c); input.focus(); } });
   let greeted = false;
   const m = makeModal($('#term'), { initialFocus: '#term-input', onOpen: () => {
