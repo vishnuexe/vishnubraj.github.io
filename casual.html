@@ -985,6 +985,14 @@ function loadGame() {
     s.onload = res; s.onerror = () => { gameP = null; s.remove(); rej(); }; document.head.appendChild(s);
   }));
 }
+let game3P = null;
+function loadGame3() {
+  if (window.Drift3D) return Promise.resolve();
+  return game3P || (game3P = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'assets/drift3d.js?v=2';
+    s.onload = res; s.onerror = () => { game3P = null; s.remove(); rej(); }; document.head.appendChild(s);
+  }));
+}
 const drive = (function () {
   const mapEl = $('#drive-map'), list = $('#drive-list'), total = $('#drive-total');
   let map = null, built = false; const lines = [], km = [], geo = [];
@@ -1005,11 +1013,15 @@ const drive = (function () {
   function play(i, opener) {
     const r = ROUTES[i]; if (!r) return;
     opener && (opener.textContent = '…');
-    loadGame().then(() => {
-      opener && (opener.textContent = '▶ Drive');
-      window.DriveGame.start({ label: r.label, from: P[r.from], to: P[r.to], coords: geo[i], color: r.color, keepScrollLock: m.isOpen,
-        onExit: () => { if (opener && document.contains(opener)) opener.focus({ preventScroll: true }); } });
-    }).catch(() => { opener && (opener.textContent = '▶ Drive'); alert('The driving game could not load. Check your connection and try again.'); });
+    const done = () => { opener && (opener.textContent = '▶ Drive'); };
+    const opts = { label: r.label, from: P[r.from], to: P[r.to], coords: geo[i], color: r.color, keepScrollLock: m.isOpen,
+      onExit: () => { if (opener && document.contains(opener)) opener.focus({ preventScroll: true }); } };
+    const classic = () => loadGame().then(() => { done(); window.DriveGame.start(opts); })
+      .catch(() => { done(); alert('The driving game could not load. Check your connection and try again.'); });
+    loadGame3().then(() => {
+      if (!window.Drift3D.supported()) return classic();
+      done(); window.Drift3D.start(Object.assign({}, opts, { onClassic: classic }));
+    }).catch(classic);
   }
   function animate(line) {
     const p = line.getElement && line.getElement(); if (!p || reduce || !p.getTotalLength) return;
