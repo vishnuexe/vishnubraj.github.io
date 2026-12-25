@@ -395,11 +395,9 @@ footer{margin-top:clamp(6rem,12vw,9rem); padding:2.4rem 0 1rem; border-top:1px s
 @media (max-width:760px){
   .modal{padding:.5rem;}
   .map-body{grid-template-columns:1fr;}
-  .map{min-height:44vh;}
-  .routes-list{border-left:0; border-top:1px solid var(--line); flex-direction:row; overflow-x:auto; overflow-y:hidden;}
-  .routes-list li{flex:none;}
-  .routes-list button[data-r]{width:auto; min-width:170px;}
-  .routes-list .game-cta{flex:none; width:230px; white-space:normal;}
+  .map{min-height:30vh;}
+  .routes-list{border-left:0; border-top:1px solid var(--line); max-height:48vh;}
+  .routes-list button.play{height:44px;}
 }
 
 /* terminal */
@@ -989,10 +987,11 @@ let game3P = null;
 function loadGame3() {
   if (window.Drift3D) return Promise.resolve();
   return game3P || (game3P = new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = 'assets/drift3d.js?v=2';
+    const s = document.createElement('script'); s.src = 'assets/drift3d.js?v=3';
     s.onload = res; s.onerror = () => { game3P = null; s.remove(); rej(); }; document.head.appendChild(s);
   }));
 }
+const routeFile = r => `data/routes/${r.from}-${r.to}.json`;
 const drive = (function () {
   const mapEl = $('#drive-map'), list = $('#drive-list'), total = $('#drive-total');
   let map = null, built = false; const lines = [], km = [], geo = [];
@@ -1014,7 +1013,7 @@ const drive = (function () {
     const r = ROUTES[i]; if (!r) return;
     opener && (opener.textContent = '…');
     const done = () => { opener && (opener.textContent = '▶ Drive'); };
-    const opts = { label: r.label, from: P[r.from], to: P[r.to], coords: geo[i], color: r.color, keepScrollLock: m.isOpen,
+    const opts = { label: r.label, from: P[r.from], to: P[r.to], coords: geo[i], data: routeFile(r), color: r.color, keepScrollLock: m.isOpen,
       onExit: () => { if (opener && document.contains(opener)) opener.focus({ preventScroll: true }); } };
     const classic = () => loadGame().then(() => { done(); window.DriveGame.start(opts); })
       .catch(() => { done(); alert('The driving game could not load. Check your connection and try again.'); });
@@ -1043,8 +1042,9 @@ const drive = (function () {
           l.on('click', () => focusRoute(i)); l.bindTooltip(r.label, { sticky: true }); lines[i] = l;
           setTimeout(() => animate(l), 60 + i * 180);
         };
-        fetch(`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`)
-          .then(res => res.json())
+        fetch(routeFile(r)).then(res => { if (!res.ok) throw 0; return res.json(); })
+          .then(d => ({ code: 'Ok', routes: [{ distance: d.distance, duration: d.duration, geometry: { coordinates: d.coords } }] }))
+          .catch(() => fetch(`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`).then(res => res.json()))
           .then(d => {
             if (d.code !== 'Ok' || !d.routes || !d.routes.length) throw 0;
             const rt = d.routes[0]; geo[i] = rt.geometry.coordinates; add(rt.geometry.coordinates.map(c => [c[1], c[0]]), false);
