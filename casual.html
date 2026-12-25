@@ -987,7 +987,7 @@ let game3P = null;
 function loadGame3() {
   if (window.Drift3D) return Promise.resolve();
   return game3P || (game3P = new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = 'assets/drift3d.js?v=3';
+    const s = document.createElement('script'); s.src = 'assets/drift3d.js?v=4';
     s.onload = res; s.onerror = () => { game3P = null; s.remove(); rej(); }; document.head.appendChild(s);
   }));
 }
