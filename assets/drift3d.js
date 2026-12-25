@@ -1,12 +1,15 @@
 /* =====================================================================
    Ghat Drift — a 3D drift game on the real roads I've driven.
-   · Each route is cut into rally stages (~4 km) at true scale.
-   · Road shape: OSRM geometry. Hills: Open-Meteo elevation (road profile
-     + a terrain grid), so climbs, drops and hairpins are the real ones.
+   · Each route is cut into rally stages (~4 km) at true scale, plus a
+     ~1.2 km sprint through its twistiest stretch (the default run).
+   · Road shape: OSRM geometry. Hills: elevation data (road profile + a
+     terrain grid), so climbs, drops and hairpins are the real ones.
+     Both ship with the site in data/routes; OSRM/Open-Meteo are fallbacks.
    · Car: 120 Hz bicycle model with load transfer, Pacejka-style tyres,
      friction circle, RWD power oversteer, handbrake, nitro, auto box.
    · Drift scoring: angle ≥ 9° above 6 m/s scores each new metre of road;
      switching sides within 2 s after 8 m adds +0.5× up to 3×.
+     Tarmac only; hitting things, leaving the road or R loses the combo.
    · Keyboard, gamepad, touch (steering pad + pedals) or tilt.
    API: window.Drift3D.start({ label, from, to, coords?, color?, keepScrollLock?, onExit?, onClassic? })
    ===================================================================== */
@@ -39,12 +42,14 @@
 
   /* ------------------------------------------------------------ network */
   const jcache = {};
-  async function getJSON(url, tries = 3) {
+  async function getJSON(url, tries = 2, ms = 7000) {
     if (jcache[url]) return jcache[url];
     let err;
     for (let i = 0; i < tries; i++) {
-      try { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); jcache[url] = j; return j; }
-      catch (e) { err = e; await sleep(700 * (i + 1)); }
+      const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms);
+      try { const r = await fetch(url, { signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); jcache[url] = j; return j; }
+      catch (e) { err = e.name === 'AbortError' ? new Error('The map service took too long') : e; if (i < tries - 1) await sleep(700); }
+      finally { clearTimeout(to); }
     }
     throw err;
   }
@@ -55,7 +60,20 @@
     (rt.legs || []).forEach(l => (l.steps || []).forEach(s => { steps.push({ d: acc, name: s.name || '', ref: (s.ref || '').split(';')[0].trim() }); acc += s.distance; }));
     return { coords: rt.geometry.coordinates, steps };
   }
+  let elevDown = 0;   // after a failure, skip elevation calls for 20 s instead of retrying one by one
+  let saved = null;   // the route file shipped with the site (scripts/build_routes.py), if there is one
+  function savedElev(p) {
+    const at = (y, x) => { const row = saved.rows[y], v = row && row[1][x - row[0]]; return v === undefined ? null : v; };
+    const gy = p.lat / saved.cell, gx = p.lng / saved.cell, y = Math.floor(gy), x = Math.floor(gx), c = [at(y, x), at(y, x + 1), at(y + 1, x), at(y + 1, x + 1)];
+    if (c.includes(null)) return null;
+    return lerp(lerp(c[0], c[1], gx - x), lerp(c[2], c[3], gx - x), gy - y);
+  }
   async function fetchElev(pts) {
+    if (saved) { const v = pts.map(savedElev); if (!v.includes(null)) return v; }
+    if (performance.now() < elevDown) throw new Error('elevation');
+    try { return await fetchElevRaw(pts); } catch (e) { elevDown = performance.now() + 20000; throw e; }
+  }
+  async function fetchElevRaw(pts) {
     const lat = pts.map(p => p.lat.toFixed(5)).join(','), lng = pts.map(p => p.lng.toFixed(5)).join(',');
     const d = await getJSON(`https://api.open-meteo.com/v1/elevation?latitude=${lat}&longitude=${lng}`);
     if (!d || !Array.isArray(d.elevation) || d.elevation.length !== pts.length) throw new Error('elevation');
@@ -80,7 +98,10 @@
   async function analyseRoute(opts, say) {
     say('Fetching the route…');
     let coords = null, steps = [];
-    try { const r = await fetchRoute(opts.from.ll, opts.to.ll); coords = r.coords; steps = r.steps; }
+    saved = null;
+    if (opts.data) { try { saved = await getJSON(opts.data); } catch (_) {} }
+    if (saved) { coords = saved.coords; steps = saved.steps; }
+    else try { const r = await fetchRoute(opts.from.ll, opts.to.ll); coords = r.coords; steps = r.steps; }
     catch (e) { if (opts.coords && opts.coords.length > 1) coords = opts.coords; else throw e; }
     const ll = coords.map(c => ({ lat: c[1], lng: c[0] })), cum = cumDist(ll), D = cum[cum.length - 1];
     const STEP = 25, pts = resampleLL(ll, cum, 0, D, STEP), N = pts.length - 1;
@@ -89,7 +110,8 @@
     const delta = [0]; for (let k = 1; k < N; k++) delta.push(((head[k] - head[k - 1] + 540) % 360) - 180);
     say('Reading the hills…');
     let prof = null;
-    try {
+    if (saved) { const q = saved.prof, m = q.length - 1; prof = pts.map((_, i) => { const x = i / N * m, j = Math.min(m - 1, Math.floor(x)); return lerp(q[j], q[j + 1], x - j); }); }
+    else try {
       const idx = []; for (let i = 0; i < 100; i++) idx.push(Math.round(i * N / 99));
       const ev = await fetchElev(idx.map(i => pts[i]));
       prof = new Array(N + 1);
@@ -98,16 +120,28 @@
     const hair = [], win = 8;
     for (let k = 0; k < N - win; k++) { let s = 0; for (let j = 0; j < win; j++) s += delta[k + j]; const mid = k + (win >> 1); if (Math.abs(s) > 150 && (!prof || prof[mid] > 250)) { hair.push(mid * STEP); k += win * 2; } }
     const nSt = Math.max(1, Math.round(D / 4000)), len = D / nSt, stages = [];
-    for (let k = 0; k < nSt; k++) {
-      const s0 = k * len, s1 = (k + 1) * len, i0 = Math.floor(s0 / STEP), i1 = Math.min(N - 1, Math.ceil(s1 / STEP));
+    const mk = (k, s0, s1) => {
+      const i0 = Math.floor(s0 / STEP), i1 = Math.min(N - 1, Math.ceil(s1 / STEP));
       let tw = 0, climb = 0, lo = 1e9, hi = -1e9;
       for (let i = i0; i < i1; i++) { tw += Math.abs(delta[i]); if (prof) { const dd = prof[i + 1] - prof[i]; if (dd > 0) climb += dd; lo = Math.min(lo, prof[i]); hi = Math.max(hi, prof[i]); } }
       const mid = (s0 + s1) / 2; let st = null; for (const s of steps) { if (s.d <= mid) st = s; else break; }
       const hp = hair.filter(h => h >= s0 && h < s1).length;
-      stages.push({ k, s0, s1, km: len / 1000, twist: tw / (len / 1000), hairpins: hp, climb, lo, hi, ref: st ? st.ref : '', road: st ? st.name : '', thumb: pts.slice(i0, i1 + 1), elev: prof ? prof.slice(i0, i1 + 1) : null });
-    }
+      return { k, s0, s1, km: (s1 - s0) / 1000, twist: tw / ((s1 - s0) / 1000), hairpins: hp, climb, lo, hi, ref: st ? st.ref : '', road: st ? st.name : '', thumb: pts.slice(i0, i1 + 1), elev: prof ? prof.slice(i0, i1 + 1) : null };
+    };
+    for (let k = 0; k < nSt; k++) stages.push(mk(k, k * len, (k + 1) * len));
     let best = 0; stages.forEach((s, i) => { if (s.twist + s.hairpins * 60 > stages[best].twist + stages[best].hairpins * 60) best = i; });
-    return { ll, cum, D, prof, hair, stages, best, steps, STEP };
+    // the sprint: the best 1.2 km of the whole road, so a first visit is a minute long, not five
+    const SPR = 1200, w = SPR / STEP;
+    if (D > SPR * 2) {
+      const turn = delta.map(d => Math.min(40, Math.abs(d))); let sum = 0, top = -1, at = 0;
+      for (let i = 0; i < N; i++) {
+        sum += turn[i] || 0; if (i >= w) sum -= turn[i - w] || 0;
+        const e = (i + 1) * STEP, b = e - SPR; if (b < 0) continue;
+        const v = sum + hair.filter(h => h > b + 80 && h < e - 60).length * 120; if (v > top) { top = v; at = b; }
+      }
+      stages.unshift(mk('sprint', at, at + SPR)); best++;
+    }
+    return { ll, cum, D, prof, saved: !!saved, hair, stages, best, steps, STEP };
   }
 
   /* ------------------------------------------------- stage geometry data */
@@ -120,6 +154,21 @@
     let P = raw.map(p => [(p.lng - lng0) * kx, -(p.lat - lat0) * kz]);
     const sm = (Q, r) => Q.map((_, i) => { let sx = 0, sz = 0, c = 0; for (let j = Math.max(0, i - r); j <= Math.min(Q.length - 1, i + r); j++) { sx += Q[j][0]; sz += Q[j][1]; c++; } return [sx / c, sz / c]; });
     P = sm(sm(sm(P, 2), 2), 1);
+    // map lines pinch the apex of a hairpin to 6–8 m; open anything tighter than ~11 m into the wide bulb real ghat hairpins have
+    for (let it = 0; it < 160; it++) {
+      const m = P.length, w = new Float32Array(m); let tight = false;   // w: how hard to push outwards, signed by the turn
+      for (let i = 2; i < m - 2; i++) {
+        const ax = P[i][0] - P[i - 2][0], az = P[i][1] - P[i - 2][1], bx = P[i + 2][0] - P[i][0], bz = P[i + 2][1] - P[i][1];
+        const turn = Math.atan2(ax * bz - az * bx, ax * bx + az * bz), arc = (Math.hypot(ax, az) + Math.hypot(bx, bz)) / 2;
+        if (arc / Math.max(Math.abs(turn), 1e-6) < 11) { tight = true; for (let j = Math.max(1, i - 8); j <= Math.min(m - 2, i + 8); j++) { const f = 1 - Math.abs(j - i) / 9; if (f > Math.abs(w[j])) w[j] = f * Math.sign(turn); } }
+      }
+      if (!tight) break;
+      P = P.map((p, i) => {
+        if (!w[i]) return p;
+        const A = P[i - 1], B = P[i + 1], tx = B[0] - A[0], tz = B[1] - A[1], l = Math.hypot(tx, tz) || 1, k = Math.abs(w[i]) * .5, o = w[i] * .22;
+        return [lerp(p[0], (A[0] + B[0]) / 2, k) + tz / l * o, lerp(p[1], (A[1] + B[1]) / 2, k) - tx / l * o];
+      });
+    }
     // resample at 2 m along the smoothed polyline
     const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
     const L = cum[cum.length - 1], n = Math.max(20, Math.round(L / 2)) + 1, CX = new Float32Array(n), CZ = new Float32Array(n);
@@ -129,13 +178,15 @@
     const toLL = (x, z) => ({ lat: lat0 - z / kz, lng: lng0 + x / kx });
     say('Surveying the road profile…');
     let H = null, elevOk = true;
-    try {
+    const fromProf = () => { H = []; for (let i = 0; i < n; i++) { const d = a + (b - a) * i / (n - 1), q = clamp(d / R.STEP, 0, R.prof.length - 1), qi = Math.floor(q); H.push(lerp(R.prof[qi], R.prof[Math.min(qi + 1, R.prof.length - 1)], q - qi)); } };
+    if (R.saved) fromProf();
+    else try {
       const idx = []; for (let i = 0; i < 100; i++) idx.push(Math.round(i * (n - 1) / 99));
       const ev = await fetchElev(idx.map(i => toLL(CX[i], CZ[i])));
       H = new Array(n); for (let s = 0; s < 99; s++) for (let q = idx[s]; q <= idx[s + 1]; q++) H[q] = lerp(ev[s], ev[s + 1], (q - idx[s]) / ((idx[s + 1] - idx[s]) || 1));
     } catch (_) {
       elevOk = false;
-      if (R.prof) { H = []; for (let i = 0; i < n; i++) { const d = a + (b - a) * i / (n - 1), q = clamp(d / R.STEP, 0, R.prof.length - 1), qi = Math.floor(q); H.push(lerp(R.prof[qi], R.prof[Math.min(qi + 1, R.prof.length - 1)], q - qi)); } }
+      if (R.prof) fromProf();
       else H = new Array(n).fill(30);
     }
     for (let p = 0; p < 3; p++) H = smooth1(H, 12);
@@ -234,6 +285,10 @@
   #d3 .stg b{font-family:'Space Grotesk',system-ui,sans-serif; color:#fff; font-size:.9rem;}
   #d3 .stg span{font-size:.64rem; color:#7fe8a5; line-height:1.35;}
   #d3 .stg em{font-style:normal; font-size:.58rem; color:#000; background:#ffd740; border-radius:999px; padding:0 6px; margin-left:4px;}
+  #d3 .stg.spr{width:100%; grid-template-columns:84px 1fr; padding:12px 14px;} #d3 .stg.spr canvas{width:84px; height:84px;} #d3 .stg.spr b{font-size:1.15rem;} #d3 .stg.spr span{font-size:.74rem;} #d3 .stg.spr em{font-size:.66rem; vertical-align:middle;}
+  #d3 .how{color:#d4ffdf; margin:12px 0;} #d3 .how b{color:#ffd740;}
+  #d3 details{border-top:1px solid rgba(0,255,65,.18);} #d3 details[open]{padding-bottom:12px;}
+  #d3 summary{cursor:pointer; font-size:.78rem; color:#d4ffdf; padding:11px 2px;} #d3 summary:hover{color:#00ff41;}
   #d3 .opts{display:grid; grid-template-columns:auto 1fr; gap:8px 12px; align-items:center; font-size:.74rem;}
   #d3 .seg{display:inline-flex; flex-wrap:wrap; border:1px solid rgba(0,255,65,.35); border-radius:14px; overflow:hidden; justify-self:start;}
   #d3 .seg button{font:inherit; font-size:.7rem; background:transparent; color:#7fe8a5; border:0; padding:.42rem .7rem; cursor:pointer;}
@@ -257,11 +312,18 @@
   #d3 .pb{color:#ffd740; font-weight:700; font-size:.85rem;}
   #d3 :focus-visible{outline:2px solid #00ff41; outline-offset:3px;}
   #d3 .rot{position:absolute; left:50%; top:30%; transform:translateX(-50%); font-size:.72rem; background:rgba(0,0,0,.6); padding:6px 12px; border-radius:999px; display:none;}
-  @media (orientation:portrait){ #d3.touch .rot{display:block;} }
+  @media (orientation:portrait){ #d3.touch.cdn .rot{display:block;} }
   @media (max-width:700px){
     #d3 .tl{max-width:52vw;} #d3 .tc{top:56px; left:auto; right:12px; transform:none; text-align:right;} #d3.touch .tc{left:auto; right:12px; transform:none; text-align:right; top:56px;} #d3.touch .speedo{top:auto; bottom:calc(max(14px,env(safe-area-inset-bottom)) + 190px); width:96px; height:96px;}
     #d3 .clock{font-size:1.4rem;} #d3 .btns button{width:36px; height:36px;}
     #d3 .panel{padding:16px;} #d3 .stages{grid-template-columns:1fr; max-height:38vh;}
+  }
+
+  @media (orientation:portrait) and (max-width:700px){
+    #d3.touch .rot{top:44%;} #d3.touch [data-a="cam"]{display:none;}
+    #d3 .tl{max-width:44vw;} #d3.touch .mini{top:auto; bottom:calc(max(14px,env(safe-area-inset-bottom)) + 112px); width:84px; height:84px;}
+    #d3.touch .speedo{bottom:auto; top:128px; width:88px; height:88px;}
+    #d3 .row.stick{gap:6px;} #d3 .row.stick .go{flex:1 1 100%;} #d3 .row.stick .ghost{flex:1; padding:.6rem .4rem; font-size:.74rem; white-space:nowrap;}
   }
   #d3 .row.stick{position:sticky; bottom:-16px; margin:14px -22px -22px; padding:12px 22px calc(12px + env(safe-area-inset-bottom)); background:linear-gradient(180deg,rgba(3,12,6,.85),rgba(3,12,6,.98) 30%); border-radius:0 0 20px 20px; z-index:2;}
   @media (max-height:480px){
@@ -292,6 +354,7 @@
       <canvas class="speedo" width="340" height="340" aria-hidden="true"></canvas>
       <canvas class="mini" width="280" height="280" aria-hidden="true"></canvas>
       <div class="btns">
+        <button type="button" data-a="reset" aria-label="Back on the road" title="Back on the road (R)">↺</button>
         <button type="button" data-a="cam" aria-label="Switch camera" title="Camera (C)">◉</button>
         <button type="button" data-a="mute" aria-label="Toggle sound" title="Sound (N)">♪</button>
         <button type="button" data-a="pause" aria-label="Pause" title="Pause (P)">❚❚</button>
@@ -315,6 +378,7 @@
     if (touchDevice) root.classList.add('touch');
     root.querySelector('[data-a="close"]').onclick = exit;
     root.querySelector('[data-a="pause"]').onclick = () => togglePause();
+    root.querySelector('[data-a="reset"]').onclick = () => { if (G.state === 'drive') recover(); root.focus({ preventScroll: true }); };
     root.querySelector('[data-a="cam"]').onclick = cycleCam;
     root.querySelector('[data-a="mute"]').onclick = toggleMute;
     // pedals
@@ -333,13 +397,13 @@
     const up = e => { if (e.pointerId !== pid) return; pid = null; touchIn.steer = 0; setKnob(0); };
     pad.addEventListener('pointermove', move); pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up); pad.addEventListener('lostpointercapture', up);
     addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', () => { if (document.hidden && G.state === 'drive') togglePause(true); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) togglePause(true); });
     addEventListener('deviceorientation', e => { const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0; tilt = ang === 90 ? e.beta : (ang === -90 || ang === 270) ? -e.beta : e.gamma; });
   }
 
   /* ============================================================= state */
   const PAINTS = [['#d50000', 'Racing red'], ['#00c853', 'Matrix green'], ['#ffc400', 'Kerala gold'], ['#1e3a8a', 'Midnight blue'], ['#eceff1', 'Pearl white']];
-  const DEF = { paint: '#d50000', cam: 'chase', wx: 'day', assist: true, autogas: false, steer: 'pad' };
+  const DEF = { paint: '#d50000', cam: 'chase', wx: 'day', assist: true, autogas: touchDevice, steer: 'pad' };
   const G = { state: 'idle', set: Object.assign({}, DEF, store.get('d3-settings', {})), opts: null, R: null, S: null, stageK: 0, hud: true };
   const save = () => store.set('d3-settings', G.set);
   const keys = {}, touchIn = { steer: 0, gas: 0, brake: 0, hb: 0, nitro: 0 };
@@ -636,7 +700,7 @@
   /* ---------- scene construction ---------- */
   const WX = {
     day:     { top: '#2a78d8', hor: '#d4eaf4', gnd: '#8fa18a', sunEl: 38, sunAz: 150, sun: '#fff1da', sunI: 3.1, hemiI: 1.35, fog: '#c9dfe9', near: 280, far: 2400, exp: 1.0 },
-    golden:  { top: '#3b5ea8', hor: '#ffb27a', gnd: '#6d5a48', sunEl: 7, sunAz: 255, sun: '#ffb070', sunI: 3.0, hemiI: .65, fog: '#e9a57a', near: 200, far: 2000, exp: 1.05 },
+    golden:  { top: '#3b5ea8', hor: '#ffb27a', gnd: '#6d5a48', sunEl: 17, sunAz: 255, sun: '#ffb878', sunI: 3.6, hemiI: 1.45, fog: '#e9a57a', near: 200, far: 2000, exp: 1.05 },
     mist:    { top: '#9fb7c4', hor: '#e8eef0', gnd: '#c9d2d2', sunEl: 30, sunAz: 120, sun: '#ffffff', sunI: 1.2, hemiI: 1.25, fog: '#e1e8ea', near: 25, far: 340, exp: 1.0 },
     monsoon: { top: '#4d5b66', hor: '#9aa7ae', gnd: '#59645f', sunEl: 40, sunAz: 160, sun: '#dfe8f0', sunI: .9, hemiI: 1.15, fog: '#8d9aa2', near: 40, far: 620, exp: .95 }
   };
@@ -720,7 +784,22 @@
     };
     mkMesh(roadG.p, roadG.uv, roadG.i, roadMat);
     mkMesh(shG.p, shG.uv, shG.i, shoulderMat);
+    // a skirt hanging from the verge's outer edge closes the gap wherever the terrain below had to be pushed down
+    const skG = { p: [], i: [] };
+    for (let sd = 0; sd < 2; sd++) for (let i = 0; i < n; i++) {
+      const V = VERGE.length, p = (i * 2 * V + sd * V + V - 1) * 3, x = vgG.p[p], y = vgG.p[p + 1], z = vgG.p[p + 2], b = skG.p.length / 3, o = sd ? 1 : -1;
+      skG.p.push(x, y, z, x + TZ[i] * o * 3.5, y - 5, z - TX[i] * o * 3.5);
+      if (i < n - 1) sd ? skG.i.push(b, b + 1, b + 2, b + 2, b + 1, b + 3) : skG.i.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    }
+    const landUV = g => {
+      const p = g.attributes.position, c = new Float32Array(p.count * 3), uv = new Float32Array(p.count * 2), nn = g.attributes.normal;
+      for (let i = 0; i < p.count; i++) { nn.setXYZ(i, 0, 1, 0); const col = landColor(p.getX(i), p.getY(i), p.getZ(i), 1, 20); c.set([col.r, col.g, col.b], i * 3); uv[i * 2] = p.getX(i) / 7; uv[i * 2 + 1] = p.getZ(i) / 7; }
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    };
+    mkMesh(skG.p, null, skG.i, landMat, landUV);
     mkMesh(vgG.p, null, vgG.i, landMat, g => {
+      // where strips collapse or fold on the inside of a bend, normals come out zero or upside down and render black
+      const nv = g.attributes.normal; for (let i = 0; i < nv.count; i++) { const x = nv.getX(i) || 0, y = Math.max(Math.abs(nv.getY(i) || 0), .35), z = nv.getZ(i) || 0, l = Math.hypot(x, y, z); nv.setXYZ(i, x / l, y / l, z / l); }
       const p = g.attributes.position, nn = g.attributes.normal, c = new Float32Array(p.count * 3), uv = new Float32Array(p.count * 2);
       for (let i = 0; i < p.count; i++) { const col = landColor(p.getX(i), p.getY(i), p.getZ(i), nn.getY(i), vgG.d[i]); c.set([col.r, col.g, col.b], i * 3); uv[i * 2] = p.getX(i) / 7; uv[i * 2 + 1] = p.getZ(i) / 7; }
       g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -734,10 +813,27 @@
         const x = bb.x0 + i * step, z = bb.z0 + j * step, k = j * nx + i;
         let y = terrainH(x, z); const qq = near(x, z, 30);
         let d = 999;
-        if (qq) { d = qq.dist; const ext = vergeExt[qq.i * 2 + (qq.lat > 0 ? 1 : 0)]; if (qq.dist < ext + step * .75) y -= 1.6 + step * .08; }
+        if (qq) { d = qq.dist; const ext = vergeExt[qq.i * 2 + (qq.lat > 0 ? 1 : 0)]; if (qq.dist < ext + step * .75) y -= lerp(1.6 + step * .08, .08, sstep(ext * .35, ext, qq.dist)); }   // tuck under the verge, but meet it at its outer edge
         if (i === 0 || j === 0 || i === nx - 1 || j === nz - 1) y -= 60;
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z; dd[k] = d;
         if (i < nx - 1 && j < nz - 1) idx.push(k, k + nx, k + 1, k + 1, k + nx, k + nx + 1);
+      }
+      // the grid is coarser than the road, so on steep ground its triangles can cut through the tarmac:
+      // push down any that rise above the road or verge
+      const V = VERGE.length, vp = vgG.p;
+      const press = (x, y, z) => {
+        const u = (x - bb.x0) / step, v = (z - bb.z0) / step, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, k = j * nx + i;
+        if (i < 0 || j < 0 || i >= nx - 1 || j >= nz - 1) return;
+        const t = a + b < 1 ? [k, 1 - a - b, k + 1, a, k + nx, b] : [k + nx + 1, a + b - 1, k + nx, 1 - a, k + 1, 1 - b];
+        const over = pos[t[0] * 3 + 1] * t[1] + pos[t[2] * 3 + 1] * t[3] + pos[t[4] * 3 + 1] * t[5] - y + .12; if (over <= 0) return;
+        const w = over / (t[1] * t[1] + t[3] * t[3] + t[5] * t[5]); for (let q = 0; q < 6; q += 2) pos[t[q] * 3 + 1] -= w * t[q + 1];
+      };
+      for (let it = 0; it < 4; it++) for (let i = 0; i < n; i++) {
+        press(CX[i], CH[i] - .3, CZ[i]);
+        for (let sd = 0; sd < 2; sd++) for (let k = 0; k < V; k++) {
+          const p = (i * 2 * V + sd * V + k) * 3; press(vp[p], vp[p + 1], vp[p + 2]);
+          if (k < V - 1) press((vp[p] + vp[p + 3]) / 2, (vp[p + 1] + vp[p + 4]) / 2, (vp[p + 2] + vp[p + 5]) / 2);
+        }
       }
       mkMesh(pos, null, idx, landMat, g => {
         const p = g.attributes.position, nn = g.attributes.normal, c = new Float32Array(p.count * 3), uv = new Float32Array(p.count * 2);
@@ -1085,7 +1181,7 @@
     Object.assign(C, { x: W3.CX[i] + W3.TZ[i] * lat, z: W3.CZ[i] - W3.TX[i] * lat, yaw, vx: 0, vz: 0, r: 0, y: W3.CH[i], vy: 0, onGround: true, gPrev: W3.CH[i],
       gear: 1, rpm: SPEC.idle, shiftT: 0, ax: 0, ay: 0, steer: 0, delta: 0, thr: 0, brk: 0, hb: 0, revT: 0, rev: false,
       nitroT: 0, nitroCD: 0, nitroOn: false, nitroLatch: false, spin: 0, slipR: 0, slipF: 0, surf: 0, idx: i, wrongT: 0, pitch: 0, roll: 0, bodyP: 0, bodyR: 0, wheelA: 0,
-      px: 0, pz: 0, py: 0, pyaw: yaw, hitT: 0 });
+      px: 0, pz: 0, py: 0, pyaw: yaw, hitT: 0, slideT: 0, speed: 0, u: 0, v: 0, beta: 0, offT: 0, stuckT: 0, helped: false });
     C.px = C.x; C.pz = C.z; C.py = C.y; C.gPrev = C.y;
     fx && (fx.sk.last = [null, null]);
   }
@@ -1099,19 +1195,20 @@
     // wheel ground heights
     const ax_ = C.x + fxv * S.a, az_ = C.z + fzv * S.a, bx_ = C.x - fxv * S.b, bz_ = C.z - fzv * S.b, ht = S.track / 2;
     const hFL = W3.ground(ax_ + lxv * ht, az_ + lzv * ht, gout), sFL = gout.s;
-    const hFR = W3.ground(ax_ - lxv * ht, az_ - lzv * ht, gout);
+    const hFR = W3.ground(ax_ - lxv * ht, az_ - lzv * ht, gout), sFR = gout.s;
     const hRL = W3.ground(bx_ + lxv * ht, bz_ + lzv * ht, gout), sRL = gout.s;
-    const hRR = W3.ground(bx_ - lxv * ht, bz_ - lzv * ht, gout);
+    const hRR = W3.ground(bx_ - lxv * ht, bz_ - lzv * ht, gout), sRR = gout.s;
     const gy = (hFL + hFR + hRL + hRR) / 4;
     C.pitch = Math.atan2((hFL + hFR) / 2 - (hRL + hRR) / 2, L); C.roll = Math.atan2((hFL + hRL) / 2 - (hFR + hRR) / 2, S.track);
-    const surf = Math.max(sFL, sRL); C.surf = surf;
+    // the car is on whatever at least two of its wheels are on
+    const surf = Math.max(Math.min(sFL, sFR), Math.min(sFL, sRL), Math.min(sFL, sRR), Math.min(sFR, sRL), Math.min(sFR, sRR), Math.min(sRL, sRR)); C.surf = surf;
     // vertical: follow the ground, leave it over crests
     const gvel = (gy - C.gPrev) / dt; C.gPrev = gy;
     if (C.onGround && gvel >= C.vy - 3) C.vy = gvel;
     C.vy -= g * dt; C.y += C.vy * dt;
     if (C.y <= gy) { if (!C.onGround && C.vy < -4) landing(-C.vy); C.y = gy; C.vy = gvel; C.onGround = true; } else C.onGround = C.y - gy < .04;
     const wet = G.set.wx === 'monsoon';
-    const mu = (surf === 0 ? 1.02 : surf === 1 ? .84 : .66) * (wet ? (surf === 0 ? .78 : .85) : 1);
+    const mu = (surf === 0 ? 1.02 : surf === 1 ? .88 : .74) * (wet ? (surf === 0 ? .78 : .85) : 1);
     // steering: speed sensitive, with room to countersteer a slide
     const beta = speed > 1.5 ? Math.atan2(v, Math.abs(u)) : 0;
     let target = inp.steer;
@@ -1175,15 +1272,24 @@
     else if (C.nitroCD > 0) C.nitroCD -= dt;
     const nitroF = C.nitroOn && C.onGround ? 5200 : 0;
     // resistances
-    const roll = surf === 0 ? 14 : surf === 1 ? 70 : 260;
+    const roll = surf === 0 ? 14 : surf === 1 ? 45 : 110;
     const drag = .42 * u * Math.abs(u) + roll * u;
     const slope = S.m * g * Math.sin(C.pitch);
     const cd = Math.cos(C.delta), sd = Math.sin(C.delta);
     const Fx = Fxr + Fxf * cd - Fyf * sd - drag - slope + nitroF;
     const Fy = Fyr + Fyf * cd + Fxf * sd - (surf === 2 ? v * 180 : 0);
-    const Mz = S.a * (Fyf * cd + Fxf * sd) - S.b * Fyr - C.r * (G.set.assist ? 1400 : 500) * Math.min(1, speed / 8);
+    let keep = 0, Mz = S.a * (Fyf * cd + Fxf * sd) - S.b * Fyr - C.r * (G.set.assist ? 1400 : 500) * Math.min(1, speed / 8);
+    // drift assist: while sliding on power, the steering sets the slide angle (full lock ≈ 32°, centred = straighten up).
+    // A spring-damper on the angle does it, so a held key holds a drift and letting go ends it.
+    if (G.set.assist && C.onGround && C.slideT > 0 && u > 4 && surf < 2 && (inp.thr > .2 || inp.hb)) {
+      const pathRate = Fy * Math.cos(beta) / S.m / Math.max(speed, 5), k = Math.min(1, speed / 9);
+      Mz += k * S.Iz * clamp(26 * (beta - inp.steer * .56) - 8 * (C.r - pathRate), -9, 9);
+      // scrubbing a real slide at hairpin speed would bog the car down, so power gives some of that momentum back
+      keep = S.m * 2.6 * inp.thr * clamp(Math.abs(beta) / .45, 0, 1) * clamp((9.5 - speed) / 3, 0, 1) / Math.max(speed, 3);
+    }
     C.ax = lerp(C.ax, Fx / S.m, .2); C.ay = Fy / S.m;
-    u += (Fx / S.m + v * C.r) * dt; v += (Fy / S.m - u * C.r) * dt; C.r += Mz / S.Iz * dt;
+    // no v·r / u·r terms here: velocity is kept in world axes and re-projected every step, so adding them would count the rotation twice
+    u += (Fx + keep * u) / S.m * dt; v += (Fy + keep * v) / S.m * dt; C.r += Mz / S.Iz * dt;
     if (!C.onGround) C.r *= .995;
     if (speed < .6 && inp.thr < .05 && !C.rev) { u *= .9; v *= .8; C.r *= .8; if (speed < .15) { u = v = C.r = 0; } }
     if (Math.abs(u) < 3) { C.r *= .985; v *= .97; }
@@ -1253,21 +1359,37 @@
     if (!root || root.hidden) return;
     const down = e.type === 'keydown', k = e.key.length === 1 ? e.key.toLowerCase() : e.key, inScreen = !els.screen.hidden;
     if (KEY[k] && !inScreen) { keys[KEY[k]] = down; e.preventDefault(); }
+    // a key still held from driving (handbrake over the line) must not press the button that just got focus
+    if (down && inScreen && (k === ' ' || k === 'Enter') && (e.repeat || performance.now() - screenT < 500)) { e.preventDefault(); e.stopPropagation(); return; }
     if (down && !e.repeat) {
       if (k === 'Escape') { e.preventDefault(); if (G.state === 'drive' || G.state === 'paused' || G.state === 'countdown') togglePause(); else exit(); }
       else if (k === 'p' && (!inScreen || G.state === 'paused')) togglePause();
       else if (k === 'n') toggleMute();
       else if (k === 'c' && !inScreen) cycleCam();
       else if (k === 'h' && !inScreen) root.classList.toggle('nohud');
-      else if (k === 'r' && !inScreen && G.state === 'drive') { if (e.shiftKey) begin(); else recover(); }
-      else if (k === 'Enter' && G.state === 'garage') { e.preventDefault(); startStage(); }
-      else if (k === 'Tab' && inScreen) { const f = Array.from(root.querySelectorAll('.screen button, .btns button')); const i = f.indexOf(document.activeElement); e.preventDefault(); (f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length] || f[0]).focus(); }
+      else if (k === 'r' && !inScreen && G.state === 'drive') recover();
+      else if (k === 't' && !inScreen && G.state === 'drive') begin();
+      else if (k === 'Enter' && G.state === 'garage' && !(document.activeElement && document.activeElement.closest('.screen button, .screen summary, .btns button'))) { e.preventDefault(); startStage(); }
+      else if (k === 'Tab' && inScreen) { const f = Array.from(root.querySelectorAll('.screen button, .screen summary, .btns button')).filter(b => b.offsetParent); const i = f.indexOf(document.activeElement); e.preventDefault(); (f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length] || f[0]).focus(); }
     }
     e.stopPropagation();
   }
   addEventListener('keydown', onKey, true); addEventListener('keyup', onKey, true);
+  addEventListener('blur', () => { if (root && !root.hidden) togglePause(true); });
   function cycleCam() { const order = ['chase', 'near', 'hood']; G.set.cam = order[(order.indexOf(G.set.cam) + 1) % order.length]; save(); if (G.state === 'drive') toast({ chase: 'Chase camera', near: 'Close chase', hood: 'Bonnet camera' }[G.set.cam]); }
-  function recover() { const i = Math.max(6, C.idx - 3); resetCar(i, 1.75); breakCombo(false); toast('Back on the road'); }
+  function recover() {   // back on the tarmac, rolling, at the cost of the combo
+    const i = Math.max(6, C.idx - 3), cd = Math.max(C.nitroCD, C.nitroOn ? 5 : 0); resetCar(i, 1.75);
+    C.nitroCD = cd; C.vx = W3.TX[i] * 6; C.vz = W3.TZ[i] * 6; C.speed = C.u = 6; cam.init = false;
+    breakCombo(true); toast('Back on the road');
+  }
+  const resetHint = touchDevice ? 'Tap ↺ to get back on the road' : 'Press R to get back on the road';
+  function helpIfStuck(dt, inp) {
+    if (C.speed < 1.2 && (inp.thr > .3 || inp.brk > .3)) C.stuckT += dt; else if (C.speed > 3) C.stuckT = 0;
+    if (C.surf === 2) C.offT += dt; else { C.offT = 0; C.helped = false; }
+    if (C.offT > .6 && SC.pend > 0) breakCombo(true);
+    if (C.offT > 1.5 && !C.helped) { C.helped = true; toast(resetHint, 'bad'); }
+    if (C.stuckT > 1.6 || C.offT > 5) recover();
+  }
 
   /* ============================================================ audio */
   const AU = {};
@@ -1316,7 +1438,7 @@
   function scoreStep(dt) {
     SC.t += dt;
     const s = C.idx * 2, ds = Math.max(0, s - SC.sMax); SC.sMax = Math.max(SC.sMax, s);
-    const ang = Math.abs(C.beta || 0) * 180 / Math.PI, sliding = C.onGround && C.speed > 6 && C.u > 0 && ang >= 9 && ang < 100;
+    const ang = Math.abs(C.beta || 0) * 180 / Math.PI, sliding = C.onGround && C.speed > 6 && C.u > 0 && ang >= 9 && ang < 65 && C.surf === 0;
     if (sliding) {
       const d = Math.sign(C.beta);
       if (SC.dir && d !== SC.dir) { if (SC.dirM >= 8 && SC.t - SC.lastSlide < 2) { SC.mult = Math.min(3, SC.mult + .5); toast(`Switch! ×${SC.mult}`, 'good'); } SC.dirM = 0; }
@@ -1379,7 +1501,7 @@
     if (!scene || !renderer) return;
     const live = G.state === 'drive' || G.state === 'countdown' || G.state === 'finished';
     if (live) {
-      if (G.state === 'countdown') { G.cd -= dt; lightsUI(); if (G.cd <= 0) { G.state = 'drive'; G.t = 0; els.lights.classList.remove('on'); toast('GO!', 'good'); blip(880, .3, .15, 'square'); } }
+      if (G.state === 'countdown') { G.cd -= dt; lightsUI(); if (G.cd <= 0) { G.state = 'drive'; G.t = 0; els.lights.classList.remove('on'); root.classList.remove('cdn'); toast('GO!', 'good'); blip(880, .3, .15, 'square'); } }
       acc += dt;
       let steps = 0;
       while (acc >= DT && steps < 12) {
@@ -1387,7 +1509,7 @@
         if (G.state === 'countdown') { inp.brk = 0; inp.nitro = 0; inp.hb = 0; const revv = inp.thr; inp.thr = 0; physStep(DT, inp); C.vx = C.vz = C.r = 0; C.x = C.px; C.z = C.pz; C.yaw = C.pyaw; C.revT = 0; C.rpm = lerp(C.rpm, SPEC.idle + revv * 5200, .08); acc -= DT; steps++; continue; }
         if (G.state === 'finished') { inp.thr = 0; inp.brk = Math.min(1, (performance.now() - G.finT) / 1500); inp.nitro = 0; inp.hb = 0; }
         physStep(DT, inp); trackProgress(DT);
-        if (G.state === 'drive') { G.t += DT; scoreStep(DT); }
+        if (G.state === 'drive') { G.t += DT; scoreStep(DT); helpIfStuck(DT, inp); }
         acc -= DT; steps++;
       }
       if (steps === 12) acc = 0;
@@ -1421,7 +1543,7 @@
       const wx = rx + lx * sd * .79, wz = rz + lz * sd * .79;
       const onAsphalt = C.surf === 0;
       skid(w, wx, y, wz, lx, lz, sliding && onAsphalt, Math.max(C.slipR, C.spin));
-      if (sliding && onAsphalt && Math.random() < .8) emit(wx, y + .25, wz, -C.vx * .15 + (Math.random() - .5), .6 + Math.random() * .6, -C.vz * .15 + (Math.random() - .5), .7, 2.6, 1.6 + Math.random() * .8, G.set.wx === 'monsoon' ? [.82, .86, .9] : [.88, .88, .88], .38);
+      if (sliding && onAsphalt && Math.random() < .8) emit(wx, y + .25, wz, -C.vx * .15 + (Math.random() - .5), .6 + Math.random() * .6, -C.vz * .15 + (Math.random() - .5), .6, 1.7, 1.1 + Math.random() * .6, G.set.wx === 'monsoon' ? [.82, .86, .9] : [.88, .88, .88], .2);
       if (C.surf > 0 && C.speed > 4 && Math.random() < .55) emit(wx, y + .2, wz, -C.vx * .2 + (Math.random() - .5) * 2, .8 + Math.random(), -C.vz * .2 + (Math.random() - .5) * 2, .6, 2, 1.1, [.6, .45, .32], .45);
       if (G.set.wx === 'monsoon' && C.speed > 8 && Math.random() < .5) emit(wx, y + .15, wz, -C.vx * .1 + (Math.random() - .5) * 2, .5 + Math.random(), -C.vz * .1 + (Math.random() - .5) * 2, .4, 1.6, .5, [.85, .9, .95], .35);
     }
@@ -1430,10 +1552,10 @@
   function trackProgress(dt) {
     const n = W3.n; let bi = C.idx, bd = 1e18;
     for (let i = Math.max(0, C.idx - 40); i < Math.min(n, C.idx + 40); i++) { const d = (W3.CX[i] - C.x) ** 2 + (W3.CZ[i] - C.z) ** 2; if (d < bd) { bd = d; bi = i; } }
-    if (bd > 900) { const q = W3.near(C.x, C.z, 60); if (q) bi = q.i; }
     C.idx = bi;
+    if (bd > 900 && G.state === 'drive') { recover(); return; }   // over 30 m from the road: no cutting across hairpins, no being lost
     const tdot = C.vx * W3.TX[bi] + C.vz * W3.TZ[bi];
-    if (tdot < -2 && G.state === 'drive') { C.wrongT += dt; if (C.wrongT > 3 && C.wrongT - dt <= 3) toast('Wrong way! Press R', 'bad'); } else C.wrongT = 0;
+    if (tdot < -2 && G.state === 'drive') { C.wrongT += dt; if (C.wrongT > 3 && C.wrongT - dt <= 3) toast('Wrong way! ' + resetHint, 'bad'); } else C.wrongT = 0;
     if (G.state === 'drive' && bi >= G.S.iEnd && tdot > 0) finish();
   }
 
@@ -1448,8 +1570,9 @@
     els.prog.style.width = (frac * 100).toFixed(1) + '%';
     els.km.textContent = `${(frac * stKm).toFixed(2)} / ${stKm.toFixed(1)} km · route km ${(S.kmFrom + frac * stKm).toFixed(1)}`;
     els.clock.textContent = fmt(G.state === 'countdown' ? 0 : G.t);
-    const best = bestOf(); els.sub.textContent = best.time ? `Best ${fmt(best.time)}` : 'First run';
-    els.tot.textContent = `Drift ${SC.total.toLocaleString()}`;
+    const mt = medalT(G.t), nd = G.tg.drift.filter(x => x > SC.total).pop();
+    els.sub.textContent = mt < 0 ? 'Past bronze time' : `${MEDALS[mt][0]} under ${fmt(G.tg.time[mt]).replace('.00', '')}`;
+    els.tot.textContent = `Drift ${SC.total.toLocaleString()}${nd ? ` / ${nd.toLocaleString()} ${MEDALS[G.tg.drift.indexOf(nd)][0]}` : ' 🥇'}`;
     const ang = Math.abs(C.beta || 0) * 180 / Math.PI;
     const on = SC.pend > 0; els.drift.classList.toggle('on', on);
     if (on) { els.dpts.textContent = Math.round(SC.pend * SC.mult).toLocaleString(); els.dmul.textContent = '×' + SC.mult; els.dang.textContent = `${Math.round(ang)}° ${SC.dir > 0 ? '◀' : SC.dir < 0 ? '▶' : ''}`; els.dbar.style.width = clamp(ang / 60, 0, 1) * 100 + '%'; }
@@ -1493,9 +1616,27 @@
   }
 
   /* ============================================================ screens */
-  function screen(html) { els.screen.innerHTML = html; els.screen.hidden = !html; const f = els.screen.querySelector('[data-focus]') || els.screen.querySelector('button'); f && f.focus({ preventScroll: true }); }
-  const bestKey = () => `d3-best-${G.opts.label}-${G.stageK}`;
-  const bestOf = (k) => store.get(k != null ? `d3-best-${G.opts.label}-${k}` : bestKey(), {}) || {};
+  let screenT = 0;
+  function screen(html) { screenT = performance.now(); els.screen.innerHTML = html; els.screen.hidden = !html; const f = els.screen.querySelector('[data-focus]') || els.screen.querySelector('button'); f && f.focus({ preventScroll: true }); }
+  // "best2": times and scores from before the tyre-grip fix aren't comparable
+  const bestKey = (i = G.stageK) => `d3-best2-${G.opts.label}-${G.R.stages[i].k}`;
+  const bestOf = i => store.get(bestKey(i), {}) || {};
+  const isSprint = i => G.R.stages[i].k === 'sprint';
+  const stName = (i = G.stageK) => isSprint(i) ? 'Sprint' : `Stage ${G.R.stages[i].k + 1}`;
+
+  /* medals: targets come from the road itself. Time = a cornering-limited run along the centreline;
+     drift = points for sliding a share of its bends. */
+  const MEDALS = [['🥇', 'Gold'], ['🥈', 'Silver'], ['🥉', 'Bronze']];
+  function stageTargets() {
+    const a = G.S.iStart, b = G.S.iEnd, m = b - a + 1, v = new Float32Array(m), wet = G.set.wx === 'monsoon' ? .8 : 1; let bend = 0;
+    for (let i = 0; i < m; i++) { const k = Math.abs(W3.K[a + i]); v[i] = Math.min(29, Math.sqrt(5.4 * wet / Math.max(k, 1e-4))); if (k > 1 / 70) bend += 2; }
+    v[0] = Math.min(v[0], 8); for (let i = 1; i < m; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * 2.3 * 2));
+    for (let i = m - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 5 * 2));
+    let t = 0; for (const x of v) t += 2 / Math.max(x, 3);
+    const p = Math.max(200, bend * 1.25), r50 = x => Math.max(50, Math.round(x / 50) * 50);
+    return { time: [t, t * 1.2, t * 1.5].map(Math.ceil), drift: [p * 2.1, p, p * .4].map(r50) };
+  }
+  const medalT = t => G.tg.time.findIndex(x => t <= x), medalD = d => G.tg.drift.findIndex(x => d >= x);
 
   function drawThumb(cv, st) {
     const c = cv.getContext('2d'), S = cv.width, pts = st.thumb; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -1512,34 +1653,41 @@
     const R = G.R, set = G.set, seg = (key, val, label) => `<button type="button" data-set="${key}" data-val="${val}" aria-pressed="${String(set[key]) === String(val)}">${label}</button>`;
     const tog = (key, label) => `<button type="button" data-set="${key}" data-val="${!set[key]}" aria-pressed="${!!set[key]}">${set[key] ? '✓ ' : ''}${label}</button>`;
     const twistMax = Math.max(...R.stages.map(s => s.twist));
+    const dots = v => { const k = clamp(Math.round(v / twistMax * 5), 1, 5); return '●'.repeat(k) + '○'.repeat(5 - k); };
+    const card = i => { const s = R.stages[i], b = bestOf(i), sp = isSprint(i); return `<button type="button" class="stg${sp ? ' spr' : ''}" data-stage="${i}" aria-pressed="${i === G.stageK}"><canvas width="116" height="116" aria-hidden="true"></canvas><b>${stName(i)}${sp ? '<em>Start here</em>' : i === R.best ? '<em>Twistiest</em>' : ''}</b><span>${sp ? `The twistiest ${s.km.toFixed(1)} km of the whole road · from km ${(s.s0 / 1000).toFixed(1)}` : `km ${(s.s0 / 1000).toFixed(0)}–${(s.s1 / 1000).toFixed(0)}`} · ${s.hairpins ? s.hairpins + ' hairpin' + (s.hairpins > 1 ? 's' : '') + ' · ' : ''}${R.prof && s.climb >= 5 ? '▲ ' + Math.round(s.climb) + ' m · ' : ''}twist ${dots(s.twist)}</span><span>${escH([s.ref, s.road].filter(Boolean).join(' · '))}${b.time ? ` · best ${fmt(b.time)} · ${(b.drift || 0).toLocaleString()} pts` : ''}</span></button>`; };
+    const full = R.stages.map((_, i) => i).filter(i => !isSprint(i)), hasSprint = full.length < R.stages.length;
     screen(`<div class="panel">
-      <div class="eb">Ghat Drift · 3D · real roads</div>
+      <div class="eb">Ghat Drift · a road I've driven, in 3D</div>
       <h2>${escH(G.opts.label)}</h2>
-      <p>The whole ${Math.round(R.D / 1000)} km road is split into ${R.stages.length} rally stage${R.stages.length > 1 ? 's' : ''}. Each one is built in 3D at real scale from the map and elevation data. Pick one:</p>
-      <div class="stages">${R.stages.map((s, i) => { const b = bestOf(i); return `<button type="button" class="stg" data-stage="${i}" aria-pressed="${i === G.stageK}"><canvas width="116" height="116" aria-hidden="true"></canvas><b>Stage ${i + 1}${i === R.best ? '<em>Twistiest</em>' : ''}</b><span>km ${(s.s0 / 1000).toFixed(0)}–${(s.s1 / 1000).toFixed(0)} · ${s.hairpins ? s.hairpins + ' hairpin' + (s.hairpins > 1 ? 's' : '') + ' · ' : ''}${s.prof !== null && R.prof ? '▲ ' + Math.round(s.climb) + ' m · ' : ''}twist ${'●'.repeat(Math.max(1, Math.round(s.twist / twistMax * 5)))}${'○'.repeat(5 - Math.max(1, Math.round(s.twist / twistMax * 5)))}</span><span>${escH((s.ref ? s.ref + ' · ' : '') + (s.road || ''))}${b.time ? ` · best ${fmt(b.time)} · ${(b.drift || 0).toLocaleString()} pts` : ''}</span></button>`; }).join('')}</div>
-      <h3>Car &amp; conditions</h3>
+      ${hasSprint ? card(0) : ''}
+      ${touchDevice ? `<p class="how">Slide the <b>left pad</b> to steer${set.autogas ? '. The car accelerates by itself' : ' and hold <b>GAS</b>'}. For hairpins: steer in, tap <b>DRIFT</b>, and <b>keep steering in</b> to hold the slide.</p>`
+        : `<p class="how"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive. For hairpins: steer in, tap <kbd>Space</kbd>, and <b>keep steering in on the gas</b> to hold the slide.</p>`}
+      <details data-more="moreOpen"${!hasSprint || G.moreOpen || !isSprint(G.stageK) ? ' open' : ''}><summary>Full stages · all ${Math.round(R.D / 1000)} km in ${full.length} part${full.length > 1 ? 's' : ''}</summary>
+      <div class="stages">${full.map(card).join('')}</div></details>
+      <details data-more="optsOpen"${G.optsOpen ? ' open' : ''}><summary>Weather, paint, camera &amp; controls</summary>
       <div class="opts">
-        <span>Paint</span><span class="paint">${PAINTS.map(([c, nme]) => `<button type="button" data-paint="${c}" aria-label="${nme}" title="${nme}" aria-pressed="${set.paint === c}" style="background:${c}"></button>`).join('')}</span>
         <span>Weather</span><span class="seg">${seg('wx', 'day', '☀ Day')}${seg('wx', 'golden', '🌅 Golden hour')}${seg('wx', 'mist', '🌫 Mist')}${seg('wx', 'monsoon', '🌧 Monsoon')}</span>
+        <span>Paint</span><span class="paint">${PAINTS.map(([c, nme]) => `<button type="button" data-paint="${c}" aria-label="${nme}" title="${nme}" aria-pressed="${set.paint === c}" style="background:${c}"></button>`).join('')}</span>
         <span>Camera</span><span class="seg">${seg('cam', 'chase', 'Chase')}${seg('cam', 'near', 'Close')}${seg('cam', 'hood', 'Bonnet')}</span>
-        <span>Assists</span><span class="seg">${tog('assist', 'Countersteer help')}${tog('autogas', 'Auto-gas')}</span>
+        <span>Assists</span><span class="seg">${tog('assist', 'Drift help')}${tog('autogas', 'Auto-gas')}</span>
         ${touchDevice ? `<span>Steering</span><span class="seg">${seg('steer', 'pad', 'Thumb pad')}${seg('steer', 'tilt', 'Tilt phone')}</span>` : ''}
       </div>
-      ${touchDevice ? `<p><b style="color:#ffd740">Touch:</b> drag the left pad to steer · GAS / BRAKE on the right · DRIFT is the handbrake · NOS is nitro. Landscape works best.</p>`
-        : `<div class="keys"><span><kbd>W</kbd><kbd>↑</kbd> gas</span><span><kbd>S</kbd><kbd>↓</kbd> brake / reverse</span><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>Space</kbd> handbrake</span><span><kbd>Shift</kbd> nitro</span><span><kbd>R</kbd> recover</span><span><kbd>⇧R</kbd> restart</span><span><kbd>C</kbd> camera</span><span><kbd>H</kbd> hide HUD</span><span>🎮 gamepad</span></div>`}
-      <p class="small">Road geometry © OpenStreetMap contributors via OSRM · elevation: Open-Meteo / Copernicus DEM · inspired by Fuji Drift (MIT). Scenery is generated, not photographed.</p>
-      <p class="small"><b>Try a drift:</b> turn in, tap the handbrake, steer against the slide and feed the throttle back in. Switch direction within 2 s to raise the multiplier (up to ×3). Hitting anything loses the combo.</p>
-      <div class="row stick"><button class="go" type="button" data-act="go" data-focus>Drive stage ${G.stageK + 1} ▶</button>${G.opts.onClassic ? '<button class="ghost" type="button" data-act="classic">Classic 2D · whole route</button>' : ''}<button class="ghost" type="button" data-act="exit">Back to map</button></div>
+      ${touchDevice ? '' : `<div class="keys"><span><kbd>Space</kbd> handbrake</span><span><kbd>Shift</kbd> nitro</span><span><kbd>R</kbd> back on the road</span><span><kbd>T</kbd> restart</span><span><kbd>P</kbd> pause</span><span><kbd>C</kbd> camera</span><span><kbd>N</kbd> sound</span><span><kbd>H</kbd> hide HUD</span><span>🎮 gamepad</span></div>`}
+      </details>
+      <p class="small">Slide on tarmac to score. Swap direction within 2 s for up to ×3. Hitting something, leaving the road or resetting loses the combo.</p>
+      <p class="small">Road geometry © OpenStreetMap contributors via OSRM · elevation: AWS Terrain Tiles / Open-Meteo · inspired by Fuji Drift (MIT). Scenery is generated, not photographed.</p>
+      <div class="row stick"><button class="go" type="button" data-act="go" data-focus>Drive ▶</button>${G.opts.onClassic ? '<button class="ghost" type="button" data-act="classic">Classic 2D</button>' : ''}<button class="ghost" type="button" data-act="exit">Back to map</button></div>
     </div>`);
     const sc = els.screen;
     sc.querySelectorAll('.stg').forEach(b => drawThumb(b.querySelector('canvas'), R.stages[+b.dataset.stage]));
-    const sel = sc.querySelector(`.stg[data-stage="${G.stageK}"]`); sel && sel.scrollIntoView({ block: 'nearest' });
-    sc.querySelectorAll('.stg').forEach(b => b.onclick = () => { G.stageK = +b.dataset.stage; sc.querySelectorAll('.stg').forEach(x => x.setAttribute('aria-pressed', String(x === b))); sc.querySelector('[data-act="go"]').textContent = `Drive stage ${G.stageK + 1} ▶`; });
+    sc.querySelectorAll('details').forEach(d => d.ontoggle = () => { G[d.dataset.more] = d.open; });
+    const goL = () => { sc.querySelector('[data-act="go"]').textContent = `Drive ${isSprint(G.stageK) ? 'the sprint' : 'stage ' + (G.R.stages[G.stageK].k + 1)} ▶`; }; goL();
+    sc.querySelectorAll('.stg').forEach(b => b.onclick = () => { G.stageK = +b.dataset.stage; sc.querySelectorAll('.stg').forEach(x => x.setAttribute('aria-pressed', String(x === b))); goL(); });
     sc.querySelectorAll('[data-paint]').forEach(b => b.onclick = () => { G.set.paint = b.dataset.paint; save(); sc.querySelectorAll('[data-paint]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); });
     sc.querySelectorAll('[data-set]').forEach(b => b.onclick = async () => {
       const key = b.dataset.set; let val = b.dataset.val; if (val === 'true' || val === 'false') val = val === 'true';
       if (key === 'steer' && val === 'tilt' && window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') { try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return; } catch (_) { return; } }
-      G.set[key] = val; save(); const y = sc.scrollTop, ly = sc.querySelector('.stages').scrollTop; showGarage(); sc.scrollTop = y; sc.querySelector('.stages').scrollTop = ly;
+      G.set[key] = val; save(); const y = sc.scrollTop, ly = sc.querySelector('.stages').scrollTop; showGarage(); sc.scrollTop = y; sc.querySelector('.stages').scrollTop = ly; const f = sc.querySelector(`[data-set="${key}"][aria-pressed="true"], [data-set="${key}"]`); f && f.focus({ preventScroll: true });
     });
     sc.querySelector('[data-act="go"]').onclick = startStage;
     sc.querySelector('[data-act="exit"]').onclick = exit;
@@ -1615,7 +1763,7 @@
   }
   async function startStage() {
     G.state = 'loading';
-    screen(`<div class="loading" role="status"><i></i><span data-e2="msg">Building stage ${G.stageK + 1}…</span></div>`);
+    screen(`<div class="loading" role="status"><i></i><span data-e2="msg">Building the ${isSprint(G.stageK) ? 'sprint' : 'stage'}…</span></div>`);
     const say = m => { const e = els.screen.querySelector('[data-e2="msg"]'); e && (e.textContent = m); };
     try {
       const S = await stageData(G.R, G.stageK, say);
@@ -1624,11 +1772,12 @@
       disposeWorld();
       const q = quality(); G.q = q;
       renderer.setPixelRatio(q.dpr); resize();
-      G.S = S; buildScene(S, q); post && post.grade(G.set.wx); carObj = buildCar(); fx = buildFX(q); buildMini();
-      els.ttl.textContent = `${G.opts.label} · Stage ${G.stageK + 1}`;
+      G.S = S; buildScene(S, q); G.tg = stageTargets(); post && post.grade(G.set.wx); carObj = buildCar(); fx = buildFX(q); buildMini();
+      els.ttl.textContent = `${G.opts.label} · ${stName()}`;
       els.road.innerHTML = S.st.ref || S.st.road ? `${S.st.ref ? `<span class="ref">${escH(S.st.ref)}</span>` : ''}<span>${escH(S.st.road || '')}</span>` : '';
       renderer.compile(scene, camera);
       begin();
+      if (!S.elevOk) toast('No hill data right now, so this one is flatter', 'bad');
     } catch (e) {
       console.error(e);
       screen(`<div class="panel sm"><div class="eb">Road closed</div><h2>Couldn't build this stage</h2><p>One of the map services didn't answer (${escH(e.message || e)}). Try again in a moment.</p><div class="row"><button class="go" type="button" data-act="retry" data-focus>Try again</button><button class="ghost" type="button" data-act="back">Pick another stage</button></div></div>`);
@@ -1639,7 +1788,7 @@
     audioInit(); screen(''); root.focus({ preventScroll: true });
     resetCar(G.S.iStart - 14, 1.75); resetScore(); cam.init = false; acc = 0;
     if (fx) { fx.P.forEach(p => p.life = 0); fx.sk.C.fill(0); fx.sk.geo.attributes.color.needsUpdate = true; }
-    G.t = 0; G.cd = 3.2; G.lastCd = 4; G.state = 'countdown'; G.endShown = false;
+    G.t = 0; G.cd = 3.2; G.lastCd = 4; G.state = 'countdown'; G.endShown = false; root.classList.add('cdn');
     Object.keys(keys).forEach(k => keys[k] = false);
   }
   function finish() {
@@ -1650,17 +1799,22 @@
     G.state = 'end';
     const prev = bestOf(), t = G.t, d = SC.total, pbT = !prev.time || t < prev.time, pbD = !prev.drift || d > prev.drift;
     store.set(bestKey(), { time: pbT ? t : prev.time, drift: pbD ? d : prev.drift });
+    const mt = medalT(t), md = medalD(d), first = !prev.time;
+    const upT = mt < 0 ? 2 : mt - 1, upD = md < 0 ? 2 : md - 1;   // next medal up
+    const goal = upD >= 0 ? `${(G.tg.drift[upD] - d).toLocaleString()} more drift points for ${MEDALS[upD][1].toLowerCase()} ${MEDALS[upD][0]}` : '';
+    const goalT = upT >= 0 ? `${(t - G.tg.time[upT]).toFixed(1)} s quicker for ${MEDALS[upT][1].toLowerCase()} ${MEDALS[upT][0]}` : '';
     const nextK = G.stageK + 1 < G.R.stages.length ? G.stageK + 1 : null;
     screen(`<div class="panel sm">
-      <div class="eb">Stage ${G.stageK + 1} complete · ${escH(G.opts.label)}</div>
-      <h2>${pbT || pbD ? 'New personal best!' : 'Stage complete'}</h2>
-      <div class="res"><div><b>${fmt(t)}</b><span>time${pbT ? ' ★' : ''}</span></div><div><b>${d.toLocaleString()}</b><span>drift points${pbD ? ' ★' : ''}</span></div><div><b>${SC.best.toLocaleString()}</b><span>best combo</span></div></div>
-      <p>${prev.time ? `Previous best: ${fmt(prev.time)} · ${(prev.drift || 0).toLocaleString()} pts` : 'First run on this stage.'} ${G.S.st.km.toFixed(1)} km of real ${escH(G.S.st.ref || 'road')}${G.S.hairIdx.length ? `, ${G.S.hairIdx.length} hairpin${G.S.hairIdx.length > 1 ? 's' : ''}` : ''}.</p>
-      <div class="row"><button class="go" type="button" data-act="again" data-focus>Retry ↻</button>${nextK != null ? `<button class="ghost" type="button" data-act="next">Next stage ▶</button>` : ''}<button class="ghost" type="button" data-act="garage">Stages</button><button class="ghost" type="button" data-act="exit">Exit</button></div>
+      <div class="eb">${stName()} complete · ${escH(G.opts.label)}</div>
+      <h2>${first ? 'You made it!' : pbT || pbD ? 'New personal best!' : 'So close. Again?'}</h2>
+      <div class="res"><div><b>${mt >= 0 ? MEDALS[mt][0] + ' ' : ''}${fmt(t)}</b><span>time${pbT && !first ? ' ★ best' : ''}</span></div><div><b>${md >= 0 ? MEDALS[md][0] + ' ' : ''}${d.toLocaleString()}</b><span>drift points${pbD && !first ? ' ★ best' : ''}</span></div><div><b>${SC.best.toLocaleString()}</b><span>best combo</span></div></div>
+      ${goal || goalT ? `<p class="pb">Next: ${[goalT, goal].filter(Boolean).join(', or ')}.</p>` : '<p class="pb">Double gold. Nothing left to prove on this one.</p>'}
+      <p>${prev.time ? `Previous best: ${fmt(prev.time)} · ${(prev.drift || 0).toLocaleString()} pts` : 'First run on this stage.'} ${G.S.st.km.toFixed(1)} km of real ${escH(G.S.st.ref || 'road')}${G.S.st.hairpins ? `, ${G.S.st.hairpins} hairpin${G.S.st.hairpins > 1 ? 's' : ''}` : ''}.</p>
+      <div class="row"><button class="go" type="button" data-act="again" data-focus>Retry ↻</button>${nextK != null ? `<button class="ghost" type="button" data-act="next">${isSprint(G.stageK) ? 'Full stages' : 'Next stage'} ▶</button>` : ''}<button class="ghost" type="button" data-act="garage">${isSprint(G.stageK) ? 'Options' : 'Stages'}</button><button class="ghost" type="button" data-act="exit">Exit</button></div>
     </div>`);
     const sc = els.screen;
     sc.querySelector('[data-act="again"]').onclick = begin;
-    const nx = sc.querySelector('[data-act="next"]'); nx && (nx.onclick = () => { G.stageK = nextK; startStage(); });
+    const nx = sc.querySelector('[data-act="next"]'); nx && (nx.onclick = () => { if (isSprint(G.stageK)) { G.stageK = G.R.best; G.moreOpen = true; showGarage(); } else { G.stageK = nextK; startStage(); } });
     sc.querySelector('[data-act="garage"]').onclick = showGarage;
     sc.querySelector('[data-act="exit"]').onclick = () => exit();
   }
@@ -1669,7 +1823,7 @@
     if (G.state !== 'drive' && G.state !== 'countdown') return;
     G.prev = G.state; G.state = 'paused'; Object.keys(keys).forEach(k => keys[k] = false); Object.keys(touchIn).forEach(k => touchIn[k] = 0);
     screen(`<div class="panel sm" style="text-align:center"><div class="eb">Paused · ${fmt(G.t)}</div><h2>Chai break ☕</h2>
-      <div class="row" style="justify-content:center"><button class="go" type="button" data-act="resume" data-focus>Resume</button><button class="ghost" type="button" data-act="restart">Restart stage</button><button class="ghost" type="button" data-act="garage">Stages &amp; car</button><button class="ghost" type="button" data-act="exit">Exit</button></div></div>`);
+      <div class="row" style="justify-content:center"><button class="go" type="button" data-act="resume" data-focus>Resume</button><button class="ghost" type="button" data-act="restart">Restart</button><button class="ghost" type="button" data-act="garage">Stages &amp; options</button><button class="ghost" type="button" data-act="exit">Exit</button></div></div>`);
     const sc = els.screen;
     sc.querySelector('[data-act="resume"]').onclick = () => togglePause();
     sc.querySelector('[data-act="restart"]').onclick = begin;
@@ -1707,7 +1861,7 @@
       }
       resize();
       cancelAnimationFrame(raf); lastT = performance.now(); raf = requestAnimationFrame(frame);
-      if (!G.R || G.R.label !== opts.label) { G.R = await analyseRoute(opts, say); G.R.label = opts.label; G.stageK = G.R.best; }
+      if (!G.R || G.R.label !== opts.label) { G.R = await analyseRoute(opts, say); G.R.label = opts.label; G.stageK = 0; }
       if (root.hidden) return;
       showGarage();
     } catch (e) {
