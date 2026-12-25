@@ -12,14 +12,14 @@
      switching sides within 2 s after 8 m adds +0.5× up to 3×.
      Tarmac only; hitting things, leaving the road or R loses the combo.
    · Keyboard, gamepad, touch (steering pad + pedals) or tilt.
-   API: window.Drift3D.start({ label, from, to, coords?, color?, keepScrollLock?, onExit?, onClassic? })
+   API: window.Drift3D.start({ label, from, to, coords?, color?, keepScrollLock?, onExit? })
    ===================================================================== */
 (function () {
   'use strict';
   if (window.Drift3D) return;
 
   const HERE = new URL('.', document.currentScript ? document.currentScript.src : location.href).href;
-  const THREE_URL = HERE + 'vendor/three-drift.min.js', ASSETS = HERE + 'drift/', VER = '?v=5';   // three.js r170 + glTF loader, bundled by scripts/build_three.sh
+  const THREE_URL = HERE + 'vendor/three-drift.min.js', ASSETS = HERE + 'drift/', VER = '?v=5', GRASS_TOP = 8;   // three.js r170 + glTF loader, bundled by scripts/build_three.sh
   let THREE = null;
   const loadThree = () => THREE ? Promise.resolve(THREE) : import(THREE_URL).then(m => (THREE = m));
 
@@ -254,12 +254,14 @@
   #d3 .btns button:hover{background:#00ff41; color:#000;}
   #d3 .touch{position:absolute; left:0; right:0; bottom:0; display:none; justify-content:space-between; align-items:flex-end; padding:0 max(14px,env(safe-area-inset-left)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left)); pointer-events:none;}
   #d3.touch .touch{display:flex;}
-  #d3 .pad{pointer-events:auto; position:relative; width:min(46vw,270px); height:96px; border-radius:48px; background:rgba(0,0,0,.3); border:1px solid rgba(255,255,255,.3); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px); touch-action:none;}
+  #d3 .zone{display:none; position:absolute; left:0; bottom:0; width:52%; height:62%; touch-action:none;} #d3.touch .zone{display:block;} #d3.tilt .zone{display:none;}
+  #d3 .pad{pointer-events:none; position:relative; width:min(46vw,270px); height:96px; border-radius:48px; background:rgba(0,0,0,.3); border:1px solid rgba(255,255,255,.3); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px); touch-action:none;}
   #d3 .pad::before,#d3 .pad::after{content:"◀"; position:absolute; top:50%; left:16px; transform:translateY(-50%); color:rgba(255,255,255,.45); font-size:1.1rem;}
   #d3 .pad::after{content:"▶"; left:auto; right:16px;}
   #d3 .pad b{position:absolute; top:50%; left:50%; width:74px; height:74px; margin:-37px 0 0 -37px; border-radius:50%; background:rgba(255,255,255,.85); box-shadow:0 4px 18px rgba(0,0,0,.4);}
   #d3.tilt .pad{visibility:hidden;}
-  #d3 .pedals{pointer-events:auto; display:grid; grid-template-columns:auto auto; grid-template-rows:auto auto; gap:10px; align-items:end;}
+  #d3.touch .pad,#d3.touch .pedals button,#d3.touch .btns button,#d3.touch .mini{-webkit-backdrop-filter:none; backdrop-filter:none;}   /* blurring the live picture is costly on phones */
+  #d3 .pedals{pointer-events:auto; touch-action:none; padding:14px 0 0 14px; display:grid; grid-template-columns:auto auto; grid-template-rows:auto auto; gap:10px; align-items:end;}
   #d3 .pedals button{border-radius:50%; border:1px solid rgba(255,255,255,.4); background:rgba(0,0,0,.35); color:#fff; font:700 .7rem 'JetBrains Mono',monospace; -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px); touch-action:none; letter-spacing:.04em;}
   #d3 .pedals .hb{width:64px; height:64px; grid-column:1; grid-row:1; justify-self:end;}
   #d3 .pedals .no{width:64px; height:64px; grid-column:2; grid-row:1; justify-self:center; border-color:#40c4ff; color:#80d8ff;}
@@ -272,6 +274,7 @@
   #d3.touch .mini{bottom:auto; top:96px; width:96px; height:96px;}
   #d3 .screen{position:absolute; inset:0; display:flex; justify-content:center; align-items:flex-start; padding:16px; overflow-y:auto; background:radial-gradient(ellipse at center, rgba(0,18,8,.5), rgba(0,0,0,.88)); touch-action:pan-y;}
   #d3 .screen[hidden]{display:none;}
+  #d3 .gap{display:inline-block; margin-top:3px; padding:1px 8px; border-radius:999px; background:rgba(0,0,0,.45); font-size:.78rem; font-weight:700;} #d3 .gap:empty{display:none;} #d3 .gap.up{color:#5dff9b;} #d3 .gap.dn{color:#ff9e80;}
   #d3 .panel{width:min(880px,100%); margin:auto; background:rgba(3,12,6,.94); border:1px solid rgba(0,255,65,.3); border-radius:20px; padding:22px; box-shadow:0 30px 80px -20px #000;}
   #d3 .panel.sm{width:min(520px,100%);}
   #d3 .eb{font-size:.68rem; letter-spacing:.14em; text-transform:uppercase; color:#3fa86a;}
@@ -324,7 +327,7 @@
   @media (orientation:portrait) and (max-width:700px){
     #d3.touch .rot{top:44%;} #d3.touch [data-a="cam"]{display:none;}
     #d3 .tl{max-width:44vw;} #d3.touch .mini{top:auto; bottom:calc(max(14px,env(safe-area-inset-bottom)) + 112px); width:84px; height:84px;}
-    #d3.touch .speedo{bottom:auto; top:128px; width:88px; height:88px;}
+    #d3.touch .speedo{bottom:auto; top:156px; width:88px; height:88px;}
     #d3 .row.stick{gap:6px;} #d3 .row.stick .go{flex:1 1 100%;} #d3 .row.stick .ghost{flex:1; padding:.6rem .4rem; font-size:.74rem; white-space:nowrap;}
   }
   #d3 .row.stick{position:sticky; bottom:-16px; margin:14px -22px -22px; padding:12px 22px calc(12px + env(safe-area-inset-bottom)); background:linear-gradient(180deg,rgba(3,12,6,.85),rgba(3,12,6,.98) 30%); border-radius:0 0 20px 20px; z-index:2;}
@@ -347,7 +350,7 @@
       <canvas class="gl" aria-hidden="true"></canvas>
       <div class="hud" aria-hidden="true">
         <div class="tl"><div class="ttl" data-e="ttl"></div><div class="road" data-e="road"></div><div class="prog"><i data-e="prog"></i></div><div class="km" data-e="km"></div></div>
-        <div class="tc"><div class="clock" data-e="clock">0:00.00</div><div class="sub" data-e="sub"></div><div class="tot" data-e="tot"></div></div>
+        <div class="tc"><div class="clock" data-e="clock">0:00.00</div><div class="sub" data-e="sub"></div><div class="tot" data-e="tot"></div><div class="gap" data-e="gap"></div></div>
         <div class="drift" data-e="drift"><div><span class="pts" data-e="dpts">0</span><span class="mul" data-e="dmul">×1</span></div><div class="bar"><i data-e="dbar"></i></div><div class="ang" data-e="dang"></div></div>
         <div class="toasts" data-e="toasts"></div>
         <div class="lights" data-e="lights"><i></i><i></i><i></i></div>
@@ -362,7 +365,8 @@
         <button type="button" data-a="pause" aria-label="Pause" title="Pause (P)">❚❚</button>
         <button type="button" data-a="close" aria-label="Exit game" title="Exit">✕</button>
       </div>
-      <div class="touch" aria-hidden="true">
+      <div class="zone" data-e="zone" aria-hidden="true"></div>
+      <div class="touch" data-e="touch" aria-hidden="true">
         <div class="pad" data-e="pad"><b data-e="knob"></b></div>
         <div class="pedals">
           <button type="button" class="hb" data-k="hb">DRIFT</button>
@@ -383,31 +387,41 @@
     root.querySelector('[data-a="reset"]').onclick = () => { if (G.state === 'drive') recover(); root.focus({ preventScroll: true }); };
     root.querySelector('[data-a="cam"]').onclick = cycleCam;
     root.querySelector('[data-a="mute"]').onclick = toggleMute;
-    // pedals
-    root.querySelectorAll('.pedals button').forEach(b => {
-      const k = b.dataset.k;
-      const on = e => { e.preventDefault(); touchIn[k] = 1; b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch (_) {} audioInit(); };
-      const off = () => { touchIn[k] = 0; b.classList.remove('on'); };
-      b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('lostpointercapture', off);
-      b.addEventListener('contextmenu', e => e.preventDefault());
+    // pedals are one surface: every finger presses whatever pedal it is nearest to, so a thumb can slide from GAS to BRAKE
+    const pedals = root.querySelector('.pedals'), pb = Array.from(pedals.querySelectorAll('button')), fingers = new Map();
+    const press = () => pb.forEach(b => { const on = Array.from(fingers.values()).includes(b); touchIn[b.dataset.k] = on ? 1 : 0; b.classList.toggle('on', on); });
+    const nearest = e => { let best = null, bd = 1e9; for (const b of pb) { const r = b.getBoundingClientRect(), d = Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) / r.width; if (d < bd) { bd = d; best = b; } } return best; };
+    pedals.addEventListener('pointerdown', e => { e.preventDefault(); try { pedals.setPointerCapture(e.pointerId); } catch (_) {} fingers.set(e.pointerId, nearest(e)); press(); audioInit(); });
+    pedals.addEventListener('pointermove', e => { if (!fingers.has(e.pointerId)) return; const b = nearest(e); if (b !== fingers.get(e.pointerId)) { fingers.set(e.pointerId, b); press(); } });
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) pedals.addEventListener(t, e => { if (fingers.delete(e.pointerId)) press(); });
+    pedals.addEventListener('contextmenu', e => e.preventDefault());
+    // steering: put a thumb down anywhere in the lower left and slide. The pad moves under the thumb, and follows it past full lock
+    const pad = els.pad, zone = els.zone; let pid = null, cx = 0;
+    const steer = v => { touchIn.steer = Math.sign(v) * Math.pow(Math.abs(v), 1.15); els.knob.style.transform = `translateX(${v * (pad.clientWidth / 2 - 40)}px)`; };
+    const seat = (dx, dy) => { pad.style.transform = dx || dy ? `translate(${dx}px,${dy}px)` : ''; };
+    const move = e => {
+      if (e.pointerId !== pid) return; const w = pad.clientWidth / 2 - 40, d = e.clientX - cx;
+      if (Math.abs(d) > w) { cx += d - Math.sign(d) * w; seat(cx - pad.offsetLeft - pad.offsetWidth / 2 - els.touch.offsetLeft, pad.dataset.dy * 1); }
+      steer(clamp((e.clientX - cx) / w, -1, 1));
+    };
+    zone.addEventListener('pointerdown', e => {
+      if (pid != null) return; e.preventDefault(); pid = e.pointerId; try { zone.setPointerCapture(pid); } catch (_) {}
+      seat(0, 0); const r = pad.getBoundingClientRect(), h = r.width / 2 - 8; cx = clamp(e.clientX, h, innerWidth - h);
+      pad.dataset.dy = Math.min(0, e.clientY - r.top - r.height / 2); seat(cx - r.left - r.width / 2, pad.dataset.dy * 1); steer(0); move(e); audioInit();
     });
-    // steering pad: horizontal drag, analog
-    const pad = els.pad; let pid = null, cx = 0;
-    const setKnob = v => { els.knob.style.transform = `translateX(${v * (pad.clientWidth / 2 - 40)}px)`; };
-    pad.addEventListener('pointerdown', e => { e.preventDefault(); pid = e.pointerId; const r = pad.getBoundingClientRect(); cx = r.left + r.width / 2; try { pad.setPointerCapture(pid); } catch (_) {} move(e); audioInit(); });
-    const move = e => { if (e.pointerId !== pid) return; const r = pad.getBoundingClientRect(); const v = clamp((e.clientX - cx) / (r.width / 2 - 40), -1, 1); touchIn.steer = Math.sign(v) * Math.pow(Math.abs(v), 1.25); setKnob(v); };
-    const up = e => { if (e.pointerId !== pid) return; pid = null; touchIn.steer = 0; setKnob(0); };
-    pad.addEventListener('pointermove', move); pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up); pad.addEventListener('lostpointercapture', up);
+    const up = e => { if (e.pointerId !== pid) return; pid = null; seat(0, 0); steer(0); };
+    zone.addEventListener('pointermove', move); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) zone.addEventListener(t, up);
+    zone.addEventListener('contextmenu', e => e.preventDefault());
     addEventListener('resize', resize);
     document.addEventListener('visibilitychange', () => { if (document.hidden) togglePause(true); });
-    addEventListener('deviceorientation', e => { const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0; tilt = ang === 90 ? e.beta : (ang === -90 || ang === 270) ? -e.beta : e.gamma; });
+    addEventListener('deviceorientation', e => { const ang = (window.screen.orientation && window.screen.orientation.angle) || window.orientation || 0; tilt = ang === 90 ? e.beta : (ang === -90 || ang === 270) ? -e.beta : e.gamma; });
   }
 
   /* ============================================================= state */
   const PAINTS = [['#1348c4', 'Bayside blue'], ['#d50000', 'Racing red'], ['#00c853', 'Matrix green'], ['#ffc400', 'Kerala gold'], ['#14161a', 'Midnight black'], ['#eceff1', 'Pearl white']];
   // auto-gas used to be on by default on phones: forget that saved value once. The new car starts in its own blue unless another colour was picked
   const readSet = () => { const o = store.get('d3-settings', null) || {}; if (!(o.v >= 2)) delete o.autogas; if (o.v !== 3) { if (o.paint === '#d50000' || o.paint === '#1e3a8a') delete o.paint; o.v = 3; } return o; };
-  const DEF = { paint: '#1348c4', cam: 'chase', wx: 'day', assist: true, abs: true, autogas: false, steer: 'pad', v: 3 };
+  const DEF = { paint: '#1348c4', cam: 'chase', wx: 'day', assist: true, abs: true, autogas: false, steer: 'pad', full: true, ghost: true, v: 3 };
   const G = { state: 'idle', set: Object.assign({}, DEF, readSet()), opts: null, R: null, S: null, stageK: 0, hud: true };
   const save = () => store.set('d3-settings', G.set);
   const keys = {}, touchIn = { steer: 0, gas: 0, brake: 0, hb: 0, nitro: 0 };
@@ -535,7 +549,7 @@
         // meadow, dry patches and leafy forest floor drift into each other
         vec3 cg = mix( g1, g2, smoothstep( .75, 1.15, n1 ) * .75 ); cg = mix( cg, g3, smoothstep( .8, 1.15, n2 ) * smoothstep( 9., 22., vRoad ) * .85 );
         cg *= mix( .82, 1.18, clamp( nz, 0., 1. ) ) * vec3( .8, .92, .85 );
-        wRed = max( 1. - smoothstep( 4.7, 6. + nz * 1.8, vRoad ), smoothstep( .07, .2, slope + ( nz - .5 ) * .1 ) * ( 1. - smoothstep( 9., 34., vRoad ) ) * .85 );
+        wRed = max( 1. - smoothstep( 3.7 + nz * 1.5, 5. + nz * 2.2, vRoad ), smoothstep( .07, .2, slope + ( nz - .5 ) * .1 ) * ( 1. - smoothstep( 9., 34., vRoad ) ) * .85 );
         wRock = smoothstep( .2, .34, slope + ( nz - .5 ) * .16 ) * smoothstep( 7., 11., vRoad );
         vec2 rp = abs( gn.x ) > abs( gn.z ) ? vWP.zy : vWP.xy; vec2 cp = slope > .3 ? rp : gp;   // steep cuts are mapped from the side so the soil doesn't smear
         vec3 cr = texture2D( tRed, cp * .27 ).rgb * mix( vec3( 1. ), texture2D( tRed, gp.yx * .061 ).rgb * 4.5, .4 ) * vec3( .95, .9, .85 );
@@ -929,9 +943,10 @@
     const plant = (sp, ck, m, r) => { V[sp][0].add(ck, m, null); V[sp][1].add(ck, m, tint(r, .25, .25, .82)); };
     // cut side: where the hill rises beside the road and there is room for a retaining wall
     const WALL = 6.05, cut = new Uint8Array(n);
+    const spill = (i, sd) => { for (let o = 5.3; o < 6.2; o += .25) for (let d = -1; d <= 1; d += .5) if (landH(CX[i] + TZ[i] * sd * o + TX[i] * d, CZ[i] - TX[i] * sd * o + TZ[i] * d) > CH[i] + .3) return true; return false; };
     for (const [bit, sd] of [[1, 1], [2, -1]]) {
       const f = new Uint8Array(n);
-      for (let i = 0; i < n; i++) { const x = CX[i] + TZ[i] * sd * 7, z = CZ[i] - TX[i] * sd * 7, rise = landH(CX[i] + TZ[i] * sd * 9.5, CZ[i] - TX[i] * sd * 9.5) - CH[i]; f[i] = rise > 1.1 && !near(x, z, 6.5) && !(W3.side[i] & bit) && K[i] * sd < 1 / 11 && (i < S.iStart - 4 || i > S.iStart + 4) && (i < S.iEnd - 4 || i > S.iEnd + 4) ? 1 : 0; }
+      for (let i = 0; i < n; i++) { const x = CX[i] + TZ[i] * sd * 7, z = CZ[i] - TX[i] * sd * 7, rise = landH(CX[i] + TZ[i] * sd * 9.5, CZ[i] - TX[i] * sd * 9.5) - CH[i]; f[i] = rise > 1.1 && !spill(i, sd) && !near(x, z, 6.5) && !(W3.side[i] & bit) && K[i] * sd < 1 / 11 && (i < S.iStart - 4 || i > S.iStart + 4) && (i < S.iEnd - 4 || i > S.iEnd + 4) ? 1 : 0; }
       for (let i = 0; i < n;) { let j = i; while (j < n && f[j]) j++; if (j - i >= 9) for (let k = i; k < j; k++) cut[k] |= bit; i = Math.max(j, i + 1); }
     }
     const steep = (x, z) => { const y = landH(x, z); return Math.max(Math.abs(landH(x + .8, z) - y), Math.abs(landH(x, z + .8) - y)) > .95; };   // nothing grows on a sheer face
@@ -1267,7 +1282,7 @@
     const yaw = Math.atan2(W3.TX[i], W3.TZ[i]);
     Object.assign(C, { x: W3.CX[i] + W3.TZ[i] * lat, z: W3.CZ[i] - W3.TX[i] * lat, yaw, vx: 0, vz: 0, r: 0, y: W3.CH[i], vy: 0, onGround: true, gPrev: W3.CH[i],
       gear: 1, rpm: SPEC.idle, shiftT: 0, ax: 0, ay: 0, steer: 0, delta: 0, thr: 0, brk: 0, hb: 0, revT: 0, rev: false,
-      nitroT: 0, nitroCD: 0, nitroOn: false, nitroLatch: false, spin: 0, slipR: 0, slipF: 0, surf: 0, idx: i, wrongT: 0, pitch: 0, roll: 0, bodyP: 0, bodyR: 0, wheelA: 0,
+      drift: false, nitroT: 0, nitroCD: 0, nitroOn: false, nitroLatch: false, spin: 0, slipR: 0, slipF: 0, surf: 0, idx: i, wrongT: 0, pitch: 0, roll: 0, bodyP: 0, bodyR: 0, wheelA: 0,
       px: 0, pz: 0, py: 0, pyaw: yaw, hitT: 0, slideT: 0, speed: 0, u: 0, v: 0, beta: 0, offT: 0, stuckT: 0, helped: false, safe: null });
     C.px = C.x; C.pz = C.z; C.py = C.y; C.gPrev = C.y;
     fx && (fx.sk.last = [null, null]);
@@ -1305,12 +1320,13 @@
     C.vy -= 28 * dt; C.y += C.vy * dt;
     if (C.y <= gy) { if (!C.onGround && C.vy < -5) landing(-C.vy); C.y = gy; C.vy = gvel; C.onGround = true; } else { C.y = Math.min(C.y, gy + .6); C.onGround = C.y - gy < .08; }
     const wet = G.set.wx === 'monsoon';
-    const mu = (surf === 0 ? 1.16 : surf === 1 ? .98 : .8) * (wet ? (surf === 0 ? .78 : .85) : 1);
+    const mu = (surf === 0 ? 1.16 : surf === 1 ? .98 : .66) * (wet ? (surf === 0 ? .78 : .85) : 1);
     // steering: speed sensitive, with room to countersteer a slide
     const beta = speed > 1.5 ? Math.atan2(v, Math.abs(u)) : 0;
     let target = inp.steer;
     const dmax = .58 / (1 + speed * speed / 520) + Math.min(.45, Math.abs(beta) * .9);
-    let delta = -target * dmax;
+    // the front tyres give most of their grip in the first few degrees, so at speed the first half of the travel is made finer
+    let delta = -Math.sign(target) * Math.pow(Math.abs(target), 1 + .6 * sstep(8, 26, speed) * (1 - Math.min(1, Math.abs(beta) * 5))) * dmax;
     if (G.set.assist && speed > 5 && u > 0) { const want = clamp(beta * .9, -.55, .55); const k = 1 - Math.min(1, Math.abs(target)) * .45; delta += want * k; }
     C.delta = lerp(C.delta, delta, Math.min(1, dt * 18));
     // gearbox and engine
@@ -1325,7 +1341,7 @@
     ratio = S.gears[C.gear - 1] * S.final; rpm = wheelRpm * ratio;
     // reverse when stopped holding brake
     if (inp.brk > .1 && u < .8 && inp.thr < .05) C.revT += dt; else if (inp.thr > .05 || u > 2) C.revT = 0;
-    C.rev = C.revT > .35;
+    C.rev = C.revT > .35 && G.state !== 'finished';
     const clutchRpm = S.idle + inp.thr * 3200;
     if (C.gear === 1 && rpm < clutchRpm) rpm = lerp(rpm, clutchRpm, .85);
     const engRpm = clamp(rpm, S.idle, S.red + 200);
@@ -1335,7 +1351,10 @@
     else if (C.shiftT <= 0) drive = inp.thr * torque(engRpm) * ratio * .9 / S.rw * (engRpm > S.red ? 0 : 1);
     // drift assist: no accidental power-spins in a straight line or a grip corner; once a slide is started
     // (handbrake, flick, lift-off) power is available to hold it, tapering past ~35° so it doesn't swap ends
-    if (inp.hb) C.slideT = .9; else if (Math.abs(beta) > .17) C.slideT = Math.max(C.slideT || 0, .35); C.slideT = Math.max(0, (C.slideT || 0) - dt);
+    // C.drift: the slide was asked for with DRIFT. Braking into a bend is not asking for one
+    if (inp.hb) C.drift = true; else if (C.drift && !(C.slideT > 0)) C.drift = false;
+    const calm = G.set.assist && !C.drift && (inp.brk > .1 || inp.thr < .2);
+    if (inp.hb) C.slideT = .9; else if (Math.abs(beta) > .17 && !calm) C.slideT = Math.max(C.slideT || 0, .35); C.slideT = Math.max(0, (C.slideT || 0) - dt);
     if (G.set.assist && drive > 0) {
       if (Math.abs(beta) > .6) drive *= clamp(1 - (Math.abs(beta) - .6) * 2, .3, 1);
     }
@@ -1355,7 +1374,7 @@
     // ABS: each axle brakes only up to the grip that steering doesn't need, so the wheels keep rolling and the car keeps turning
     const brakeF = C.rev ? 0 : inp.brk * 19000, abs = G.set.abs !== false, still = Math.min(1, Math.abs(u) / .3);
     const turn = Math.min(1, Math.max(Math.abs(C.delta) / .16, Math.abs(af) / .16)), slip = Math.min(1, Math.abs(ar) / .14);
-    const bF = Math.min(brakeF * .62, Fmf * (abs ? lerp(.96, .5, turn) : .97)), bR = Math.min(brakeF * .38, Fmr * (abs ? lerp(.86, .3, Math.max(slip, turn * .6)) : .97));
+    const bF = Math.min(brakeF * .62, Fmf * (abs ? lerp(.96, .5, turn) : .97)), bR = Math.min(brakeF * .38, Fmr * (abs ? lerp(.86, .2, Math.max(slip, turn * (calm ? .95 : .6))) : .97));
     C.abs = abs && !C.rev && speed > 2 && brakeF > 0 && (brakeF * .62 > bF + 1 || brakeF * .38 > bR + 1);
     let Fxf = -Math.sign(u) * bF * still + (tc ? Math.min(dF, Fmf * .92 * left(C.Fyf, Fmf)) : clamp(dF, -Fmf * .9, Fmf * .9));
     let req = (tc && dR > 0 ? Math.min(dR, Fmr * .96 * left(C.Fyr, Fmr)) : dR) - engBrake - Math.sign(u) * bR * still;
@@ -1376,12 +1395,18 @@
     const nitroF = C.nitroOn && C.onGround ? 5200 : 0;
     // resistances
     const roll = surf === 0 ? 14 : surf === 1 ? 45 : 110;
-    const drag = .42 * u * Math.abs(u) + roll * u;
+    const bog = surf === 2 ? Math.sign(u) * S.m * clamp((Math.abs(u) - GRASS_TOP) * 1.1, 0, 7) : 0;   // soft ground: about 40 km/h is all it gives
+    const drag = .42 * u * Math.abs(u) + roll * u + bog;
     const slope = S.m * g * Math.sin(C.pitch);
     const cd = Math.cos(C.delta), sd = Math.sin(C.delta);
     const Fx = Fxr + Fxf * cd - Fyf * sd - drag - slope + nitroF;
     const Fy = Fyr + Fyf * cd + Fxf * sd - (surf === 2 ? v * 180 : 0) - S.m * g * Math.sin(C.roll);
     let keep = 0, Mz = S.a * (Fyf * cd + Fxf * sd) - S.b * Fyr - C.r * (G.set.assist ? 1400 : 500) * Math.min(1, speed / 8);
+    // stability control: unless a drift was asked for, hold the car to the turn the front wheels ask for
+    if (G.set.assist && C.onGround && !C.drift && speed > 5 && u > 3 && (calm || !(C.slideT > 0))) {
+      const rT = clamp(u * C.delta / (L + .0035 * u * u), -mu * g * .92 / speed, mu * g * .92 / speed);
+      Mz += S.Iz * clamp((calm ? 9 : 5) * (rT - C.r) + (calm ? 10 : 3) * (Math.abs(beta) > .07 ? beta - Math.sign(beta) * .07 : 0), -7, 7);
+    }
     // drift assist: while sliding on power, the steering sets the slide angle (full lock ≈ 32°, centred = straighten up).
     // A spring-damper on the angle does it, so a held key holds a drift and letting go ends it.
     if (G.set.assist && C.onGround && C.slideT > 0 && u > 4 && surf < 2 && (inp.thr > .2 || inp.hb)) {
@@ -1485,10 +1510,12 @@
   addEventListener('keydown', onKey, true); addEventListener('keyup', onKey, true);
   addEventListener('blur', () => { if (root && !root.hidden) togglePause(true); });
   function cycleCam() { const order = ['chase', 'near', 'hood']; G.set.cam = order[(order.indexOf(G.set.cam) + 1) % order.length]; save(); if (G.state === 'drive') toast({ chase: 'Chase camera', near: 'Close chase', hood: 'Bonnet camera' }[G.set.cam]); }
+  // mistakes cost time, so crashing is never the quick way down
+  function penalty(s, why) { G.t += s; G.pen += s; toast(`${why} · +${s} s`, 'bad'); }
   function recover() {   // back on the tarmac, rolling, at the cost of the combo
     const i = Math.max(6, C.idx - 3), cd = Math.max(C.nitroCD, C.nitroOn ? 5 : 0); resetCar(i, 1.75);
     C.nitroCD = cd; C.vx = W3.TX[i] * 6; C.vz = W3.TZ[i] * 6; C.speed = C.u = 6; cam.init = false;
-    breakCombo(true); toast('Back on the road');
+    breakCombo(true); if (G.state === 'drive') { G.resets++; penalty(3, 'Back on the road'); }
   }
   const resetHint = touchDevice ? 'Tap ↺ to get back on the road' : 'Press R to get back on the road';
   function helpIfStuck(dt, inp) {
@@ -1498,6 +1525,58 @@
     if (C.offT > 1.5 && !C.helped) { C.helped = true; toast(resetHint, 'bad'); }
     if (C.stuckT > 1.6 || C.offT > 5) recover();
   }
+
+  /* ============================================================ ghost
+     Your best run on each stage, replayed as a see-through car. Before there is one, a car at bronze pace drives the centreline. */
+  const GH = { rec: [], run: null, at: null, k: 0, obj: null, own: false };
+  const GW = 6;   // numbers per sample: time, x, z, y (cm / hundredths of a second), heading (mrad), road index
+  const ghostKey = () => bestKey().replace('d3-best', 'd3-ghost');
+  function buildGhost() {
+    const g = new THREE.Group(); g.visible = false; scene.add(g); GH.obj = g;
+    // the car's own shell, drawn once into depth only and then once in light blue, so you see its surface and not its insides
+    const depth = track(new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true })), body = new THREE.Group(); body.rotation.y = Math.PI; body.position.z = -.05; g.add(body);
+    GH.fill = track(new THREE.MeshStandardMaterial({ color: '#0a4a66', emissive: '#1fb4ff', emissiveIntensity: .55, roughness: .35, metalness: .2, transparent: true }));
+    KIT.car.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(KIT.car.matrixWorld).invert();
+    KIT.car.traverse(m => {
+      if (!m.isMesh || m.userData.mat && !/Bayside|Smoked glass/.test(m.userData.mat.name)) return;
+      for (const [mat, ro] of [[depth, 5], [GH.fill, 6]]) { const c = new THREE.Mesh(m.geometry, mat); c.matrixAutoUpdate = false; c.matrix.multiplyMatrices(inv, m.matrixWorld); c.renderOrder = ro; body.add(c); }
+    });
+  }
+  function paceRun(total) {   // the medal's own speed profile, from the start line lights to the finish
+    const a = G.S.iStart - 14, v = speedProfile(a, G.S.iEnd), out = []; let sum = 0; for (const x of v) sum += 2 / Math.max(x, 3);
+    let t = 0; for (let i = 0; i < v.length; i++) { const j = a + i; if (i % 3 === 0 || i === v.length - 1) out.push(Math.round(t * 100), ...[W3.CX[j] + W3.TZ[j] * 1.75, W3.CZ[j] - W3.TX[j] * 1.75, W3.CH[j]].map(q => Math.round(q * 100)), Math.round(Math.atan2(W3.TX[j], W3.TZ[j]) * 1000), j); t += 2 / Math.max(v[i], 3) * total / sum; }
+    return out;
+  }
+  function loadGhost() {
+    const o = store.get(ghostKey(), null); GH.own = !!(o && o.n === W3.n && o.d && o.d.length > GW * 4);
+    GH.run = GH.own ? o.d : paceRun(G.tg.time[2]); GH.rec = []; GH.k = 0;
+    // when the ghost first reached each point of the road, for the live gap
+    GH.at = new Float32Array(W3.n).fill(-1); let hi = -1;
+    for (let k = 0; k < GH.run.length; k += GW) { const i = GH.run[k + 5], t = GH.run[k] / 100; if (i <= hi) continue; const t0 = hi < 0 ? t : GH.at[hi]; for (let j = Math.max(0, hi < 0 ? i : hi + 1); j <= i; j++) GH.at[j] = hi < 0 ? t : lerp(t0, t, (j - hi) / (i - hi)); hi = i; }
+  }
+  function recordGhost(end) {
+    const r = GH.rec, t = Math.round(G.t * 100); if (!end && r.length && t - r[r.length - GW] < 20) return;
+    r.push(t, Math.round(C.x * 100), Math.round(C.z * 100), Math.round(C.y * 100), Math.round(C.yaw * 1000), C.idx);
+  }
+  function saveGhost() {
+    const key = ghostKey(), old = store.get('d3-ghosts', []).filter(k => k !== key);
+    while (old.length > 11) { try { localStorage.removeItem(old.shift()); } catch (_) { break; } }   // keep the twelve newest
+    store.set(key, { n: W3.n, d: GH.rec }); store.set('d3-ghosts', old.concat(key));
+  }
+  function updateGhost(x, y, z) {
+    const o = GH.obj, r = GH.run; if (!o) return; o.visible = false;
+    if (!r || G.set.ghost === false || (G.state !== 'drive' && G.state !== 'countdown')) return;
+    const t = G.state === 'drive' ? G.t * 100 : 0, m = r.length / GW;
+    while (GH.k < m - 2 && r[(GH.k + 1) * GW] <= t) GH.k++;
+    const a = GH.k * GW, b = a + GW, f = clamp((t - r[a]) / Math.max(1, r[b] - r[a]), 0, 1); if (t > r[(m - 1) * GW]) return;
+    const gx = lerp(r[a + 1], r[b + 1], f) / 100, gz = lerp(r[a + 2], r[b + 2], f) / 100, d = Math.hypot(gx - x, gz - z);
+    const fade = sstep(2.5, 9, d) * (1 - sstep(180, 260, d)); if (fade < .02) return;   // never in the way
+    let dy = (r[b + 4] - r[a + 4]) / 1000; dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI;
+    const up = lerp(r[a + 3], r[b + 3], f) / 100, yaw = r[a + 4] / 1000 + dy * f, sy = Math.sin(yaw), cy = Math.cos(yaw);
+    o.position.set(gx, up + .02, gz); o.rotation.set(-Math.atan2(W3.ground(gx + sy * 1.2, gz + cy * 1.2, gout) - W3.ground(gx - sy * 1.2, gz - cy * 1.2, gout), 2.4), yaw, 0, 'YXZ');
+    GH.fill.opacity = .55 * fade; o.visible = true;
+  }
+  const ghostGap = () => { const t = GH.at && GH.at[C.idx]; return t >= 0 && G.set.ghost !== false && G.state === 'drive' && G.t > 2 ? G.t - t : null; };
 
   /* ============================================================ audio */
   const AU = {};
@@ -1546,12 +1625,12 @@
   function scoreStep(dt) {
     SC.t += dt;
     const s = C.idx * 2, ds = Math.max(0, s - SC.sMax); SC.sMax = Math.max(SC.sMax, s);
-    const ang = Math.abs(C.beta || 0) * 180 / Math.PI, sliding = C.onGround && C.speed > 6 && C.u > 0 && ang >= 9 && ang < 65 && C.surf === 0;
+    const ang = Math.abs(C.beta || 0) * 180 / Math.PI, sliding = C.onGround && C.speed > 6 && C.u > 0 && ang >= 12 && ang < 65 && C.surf === 0 && (C.drift || W3.bendy[C.idx]);   // a wobble on a straight is not a drift
     if (sliding) {
       const d = Math.sign(C.beta);
       if (SC.dir && d !== SC.dir) { if (SC.dirM >= 8 && SC.t - SC.lastSlide < 2) { SC.mult = Math.min(3, SC.mult + .5); toast(`Switch! ×${SC.mult}`, 'good'); } SC.dirM = 0; }
       SC.dir = d; SC.dirM += C.speed * dt;
-      SC.pend += ds * (1 + C.speed / 15) * clamp(ang / 18, .6, 3);
+      SC.pend += ds * (1 + C.speed / 15) * clamp(ang / 18, .66, 3);
       SC.lastSlide = SC.t;
     } else if (SC.pend > 0 && SC.t - SC.lastSlide > 2) breakCombo(false);
   }
@@ -1559,7 +1638,8 @@
     if (v > 2.5 && SC.t - (C.hitT || -9) > .4) {
       C.hitT = SC.t; thud(clamp(v / 12, .15, .7), .35, 700);
       for (let k = 0; k < 14; k++) emit(x, C.y + .5, z, (Math.random() - .5) * 6, Math.random() * 4, (Math.random() - .5) * 6, .08, 0, .4, [1, .75, .3], 1);
-      if (v > 4) breakCombo(true);
+      if (v > 4) { breakCombo(true); if (G.state === 'drive') penalty(1, 'Hit'); }
+      if (touchDevice && navigator.vibrate) try { navigator.vibrate(v > 4 ? 70 : 25); } catch (_) {}
       shake = Math.min(1, v / 14);
     }
   }
@@ -1609,7 +1689,7 @@
   function frame(t) {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(.1, (t - lastT) / 1000 || 0); lastT = t;
-    if (!scene || !renderer) return;
+    if (!scene || !renderer || G.state === 'loading') return;   // the car isn't placed yet while a stage is being built
     const live = G.state === 'drive' || G.state === 'countdown' || G.state === 'finished';
     if (live) {
       if (G.state === 'countdown') { G.cd -= dt; lightsUI(); if (G.cd <= 0) { G.state = 'drive'; G.t = 0; els.lights.classList.remove('on'); root.classList.remove('cdn'); toast('GO!', 'good'); blip(880, .3, .15, 'square'); } }
@@ -1620,14 +1700,14 @@
         if (G.state === 'countdown') { inp.brk = 0; inp.nitro = 0; inp.hb = 0; const revv = inp.thr; inp.thr = 0; physStep(DT, inp); C.vx = C.vz = C.r = 0; C.x = C.px; C.z = C.pz; C.yaw = C.pyaw; C.revT = 0; C.rpm = lerp(C.rpm, SPEC.idle + revv * 5200, .08); acc -= DT; steps++; continue; }
         if (G.state === 'finished') { inp.thr = 0; inp.brk = Math.min(1, (performance.now() - G.finT) / 1500); inp.nitro = 0; inp.hb = 0; }
         physStep(DT, inp); trackProgress(DT);
-        if (G.state === 'drive') { G.t += DT; scoreStep(DT); helpIfStuck(DT, inp); }
+        if (G.state === 'drive') { G.t += DT; scoreStep(DT); helpIfStuck(DT, inp); recordGhost(); }
         acc -= DT; steps++;
       }
       if (steps === 12) acc = 0;
     }
     const a = live ? clamp(acc / DT, 0, 1) : 1;
     const x = lerp(C.px, C.x, a), z = lerp(C.pz, C.z, a), y = lerp(C.py, C.y, a), yaw = C.pyaw + (C.yaw - C.pyaw) * a;
-    updateCar(dt, x, y, z, yaw, live);
+    updateCar(dt, x, y, z, yaw, live); updateGhost(x, y, z);
     updateCamera(dt, x, y, z, yaw);
     stepFX(live ? dt : 0, camera.position);
     WIND.value += dt; W3 && W3.forest && W3.forest.update(x, y, z, dt); pace(dt, live);
@@ -1656,9 +1736,9 @@
       const wx = rx + lx * sd * .74, wz = rz + lz * sd * .74;
       const onAsphalt = C.surf === 0;
       skid(w, wx, y, wz, lx, lz, sliding && onAsphalt, Math.max(C.slipR, C.spin));
-      if (sliding && onAsphalt && Math.random() < .8) emit(wx, y + .25, wz, -C.vx * .15 + (Math.random() - .5), .6 + Math.random() * .6, -C.vz * .15 + (Math.random() - .5), .6, 1.7, 1.1 + Math.random() * .6, G.set.wx === 'monsoon' ? [.82, .86, .9] : [.88, .88, .88], .2);
-      if (C.surf > 0 && C.speed > 4 && Math.random() < .55) emit(wx, y + .2, wz, -C.vx * .2 + (Math.random() - .5) * 2, .8 + Math.random(), -C.vz * .2 + (Math.random() - .5) * 2, .6, 2, 1.1, [.6, .45, .32], .45);
-      if (G.set.wx === 'monsoon' && C.speed > 8 && Math.random() < .5) emit(wx, y + .15, wz, -C.vx * .1 + (Math.random() - .5) * 2, .5 + Math.random(), -C.vz * .1 + (Math.random() - .5) * 2, .4, 1.6, .5, [.85, .9, .95], .35);
+      if (sliding && onAsphalt && Math.random() < .8) emit(wx, y + .25, wz, -C.vx * .15 + (Math.random() - .5), .6 + Math.random() * .6, -C.vz * .15 + (Math.random() - .5), .6, 1.7, 1.1 + Math.random() * .6, G.set.wx === 'monsoon' ? [.62, .66, .7] : [.88, .88, .88], G.set.wx === 'monsoon' ? .09 : .2);
+      if (C.surf > 0 && C.speed > 4 && Math.random() < .55) emit(wx, y + .2, wz, -C.vx * .2 + (Math.random() - .5) * 2, .8 + Math.random(), -C.vz * .2 + (Math.random() - .5) * 2, .5, 1.6, .9, [.6, .45, .32], clamp(C.speed / 45, .12, .34));
+      if (G.set.wx === 'monsoon' && C.speed > 8 && Math.random() < .45) emit(wx, y + .1, wz, C.vx * .25 + (Math.random() - .5), .25 + Math.random() * .5, C.vz * .25 + (Math.random() - .5), .25, 1.3, .45, [.6, .64, .68], clamp((C.speed - 8) / 90, .04, .16));
     }
     if (C.nitroOn) for (let k = 0; k < 2; k++) emit(x - sy * 2.6 + lx * EXHAUST[0], y + EXHAUST[1], z - cy * 2.6 + lz * EXHAUST[0], -sy * 6, .2, -cy * 6, .25, .5, .18, [.5, .75, 1], .7);
   }
@@ -1686,6 +1766,7 @@
     const mt = medalT(G.t), nd = G.tg.drift.filter(x => x > SC.total).pop();
     els.sub.textContent = mt < 0 ? 'Past bronze time' : `${MEDALS[mt][0]} under ${fmt(G.tg.time[mt]).replace('.00', '')}`;
     els.tot.textContent = `Drift ${SC.total.toLocaleString()}${nd ? ` / ${nd.toLocaleString()} ${MEDALS[G.tg.drift.indexOf(nd)][0]}` : ' 🥇'}`;
+    const gp = ghostGap(); els.gap.textContent = gp == null ? '' : `${GH.own ? 'Your best' : 'Bronze pace'} ${gp < 0 ? '−' : '+'}${Math.abs(gp).toFixed(1)} s`; els.gap.className = 'gap ' + (gp < 0 ? 'up' : 'dn');
     const ang = Math.abs(C.beta || 0) * 180 / Math.PI;
     const on = SC.pend > 0; els.drift.classList.toggle('on', on);
     if (on) { els.dpts.textContent = Math.round(SC.pend * SC.mult).toLocaleString(); els.dmul.textContent = '×' + SC.mult; els.dang.textContent = `${Math.round(ang)}° ${SC.dir > 0 ? '◀' : SC.dir < 0 ? '▶' : ''}`; els.dbar.style.width = clamp(ang / 60, 0, 1) * 100 + '%'; }
@@ -1732,8 +1813,8 @@
   /* ============================================================ screens */
   let screenT = 0;
   function screen(html) { screenT = performance.now(); els.screen.innerHTML = html; els.screen.hidden = !html; const f = els.screen.querySelector('[data-focus]') || els.screen.querySelector('button'); f && f.focus({ preventScroll: true }); }
-  // "best2": times and scores from before the tyre-grip fix aren't comparable
-  const bestKey = (i = G.stageK) => `d3-best2-${G.opts.label}-${G.R.stages[i].k}`;
+  // "best3": times from before mistakes cost seconds aren't comparable
+  const bestKey = (i = G.stageK) => `d3-best3-${G.opts.label}-${G.R.stages[i].k}`;
   const bestOf = i => store.get(bestKey(i), {}) || {};
   const isSprint = i => G.R.stages[i].k === 'sprint';
   const stName = (i = G.stageK) => isSprint(i) ? 'Sprint' : `Stage ${G.R.stages[i].k + 1}`;
@@ -1741,16 +1822,23 @@
   /* medals: targets come from the road itself. Time = a cornering-limited run along the centreline;
      drift = points for sliding a share of its bends. */
   const MEDALS = [['🥇', 'Gold'], ['🥈', 'Silver'], ['🥉', 'Bronze']];
-  function stageTargets() {
-    const a = G.S.iStart, b = G.S.iEnd, m = b - a + 1, v = new Float32Array(m), wet = G.set.wx === 'monsoon' ? .8 : 1; let bend = 0;
-    for (let i = 0; i < m; i++) { const k = Math.abs(W3.K[a + i]); v[i] = Math.min(29, Math.sqrt(5.4 * wet / Math.max(k, 1e-4))); if (k > 1 / 70) bend += 2; }
+  function speedProfile(a, b) {   // cornering-limited speed at each 2 m of road, with room to speed up and brake
+    const m = b - a + 1, v = new Float32Array(m), wet = G.set.wx === 'monsoon' ? .8 : 1;
+    for (let i = 0; i < m; i++) v[i] = Math.min(29, Math.sqrt(5.4 * wet / Math.max(Math.abs(W3.K[a + i]), 1e-4)));
     v[0] = Math.min(v[0], 8); for (let i = 1; i < m; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * 2.3 * 2));
     for (let i = m - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 5 * 2));
+    return v;
+  }
+  function stageTargets() {
+    const a = G.S.iStart, b = G.S.iEnd, v = speedProfile(a, b); let bend = 0;
+    W3.bendy = new Uint8Array(W3.n);   // where a slide counts as a drift: bends, and a little either side of them
+    for (let i = 0; i < W3.n; i++) { const k = Math.abs(W3.K[i]); if (k > 1 / 70 && i >= a && i <= b) bend += 2; if (k > 1 / 90) for (let j = Math.max(0, i - 8); j <= Math.min(W3.n - 1, i + 8); j++) W3.bendy[j] = 1; }
     let t = 0; for (const x of v) t += 2 / Math.max(x, 3);
     const p = Math.max(200, bend * 1.25), r50 = x => Math.max(50, Math.round(x / 50) * 50);
     return { time: [t, t * 1.2, t * 1.5].map(Math.ceil), drift: [p * 2.1, p, p * .4].map(r50) };
   }
-  const medalT = t => G.tg.time.findIndex(x => t <= x), medalD = d => G.tg.drift.findIndex(x => d >= x);
+  const medalT = t => { const m = G.tg.time.findIndex(x => t <= x); return m === 0 && G.resets ? 1 : m; },   // gold is for a run that stayed on the road
+     medalD = d => G.tg.drift.findIndex(x => d >= x);
 
   function drawThumb(cv, st) {
     const c = cv.getContext('2d'), S = cv.width, pts = st.thumb; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -1774,7 +1862,7 @@
       <div class="eb">Ghat Drift · a road I've driven, in 3D</div>
       <h2>${escH(G.opts.label)}</h2>
       ${hasSprint ? card(0) : ''}
-      ${touchDevice ? `<p class="how">Slide the <b>left pad</b> to steer${set.autogas ? '. The car accelerates by itself' : ' and hold <b>GAS</b>'}. For hairpins: steer in, tap <b>DRIFT</b>, and <b>keep steering in</b> to hold the slide.</p>`
+      ${touchDevice ? `<p class="how">Slide your <b>left thumb</b> anywhere on the left to steer${set.autogas ? '. The car accelerates by itself' : ' and hold <b>GAS</b>'}. For hairpins: steer in, tap <b>DRIFT</b>, and <b>keep steering in</b> to hold the slide.</p>`
         : `<p class="how"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive. For hairpins: steer in, tap <kbd>Space</kbd>, and <b>keep steering in on the gas</b> to hold the slide.</p>`}
       <details data-more="moreOpen"${!hasSprint || G.moreOpen || !isSprint(G.stageK) ? ' open' : ''}><summary>Full stages · all ${Math.round(R.D / 1000)} km in ${full.length} part${full.length > 1 ? 's' : ''}</summary>
       <div class="stages">${full.map(card).join('')}</div></details>
@@ -1783,14 +1871,15 @@
         <span>Weather</span><span class="seg">${seg('wx', 'day', '☀ Day')}${seg('wx', 'golden', '🌅 Golden hour')}${seg('wx', 'mist', '🌫 Mist')}${seg('wx', 'monsoon', '🌧 Monsoon')}</span>
         <span>Paint</span><span class="paint">${PAINTS.map(([c, nme]) => `<button type="button" data-paint="${c}" aria-label="${nme}" title="${nme}" aria-pressed="${set.paint === c}" style="background:${c}"></button>`).join('')}</span>
         <span>Camera</span><span class="seg">${seg('cam', 'chase', 'Chase')}${seg('cam', 'near', 'Close')}${seg('cam', 'hood', 'Bonnet')}</span>
-        <span>Assists</span><span class="seg">${tog('assist', 'Drift help')}${tog('abs', 'ABS')}${tog('autogas', 'Auto-gas')}</span>
-        ${touchDevice ? `<span>Steering</span><span class="seg">${seg('steer', 'pad', 'Thumb pad')}${seg('steer', 'tilt', 'Tilt phone')}</span>` : ''}
+        <span>Assists</span><span class="seg">${tog('assist', 'Drift help')}${tog('abs', 'ABS')}${tog('autogas', 'Auto-gas')}${tog('ghost', 'Ghost car')}</span>
+        ${touchDevice ? `<span>Steering</span><span class="seg">${seg('steer', 'pad', 'Thumb pad')}${seg('steer', 'tilt', 'Tilt phone')}</span><span>Screen</span><span class="seg">${tog('full', 'Full screen, sideways')}</span>` : ''}
       </div>
       ${touchDevice ? '' : `<div class="keys"><span><kbd>Space</kbd> handbrake</span><span><kbd>Shift</kbd> nitro</span><span><kbd>R</kbd> back on the road</span><span><kbd>T</kbd> restart</span><span><kbd>P</kbd> pause</span><span><kbd>C</kbd> camera</span><span><kbd>N</kbd> sound</span><span><kbd>H</kbd> hide HUD</span><span>🎮 gamepad</span></div>`}
       </details>
       <p class="small">Slide on tarmac to score. Swap direction within 2 s for up to ×3. Hitting something, leaving the road or resetting loses the combo.</p>
+      <p class="small">A hard hit adds 1 s and being put back on the road adds 3 s. Gold needs a run without being put back. Beat the see-through car: it's your own best run, or bronze pace until you have one.</p>
       <p class="small">Road geometry © OpenStreetMap contributors via OSRM · elevation: AWS Terrain Tiles / Open-Meteo · inspired by Fuji Drift. Car, stone walls, plants, roofs and many textures: Fuji Drift © Diffusion Studio (MIT). Skies and rocks: Poly Haven (CC0). Trees: EZ-Tree (MIT). <a href="assets/drift/CREDITS.md" target="_blank" rel="noopener">Full credits</a>. Scenery is generated, not a photo of the real place.</p>
-      <div class="row stick"><button class="go" type="button" data-act="go" data-focus>Drive ▶</button>${G.opts.onClassic ? '<button class="ghost" type="button" data-act="classic">Classic 2D</button>' : ''}<button class="ghost" type="button" data-act="exit">Back to map</button></div>
+      <div class="row stick"><button class="go" type="button" data-act="go" data-focus>Drive ▶</button><button class="ghost" type="button" data-act="exit">Back to map</button></div>
     </div>`);
     const sc = els.screen;
     sc.querySelectorAll('.stg').forEach(b => drawThumb(b.querySelector('canvas'), R.stages[+b.dataset.stage]));
@@ -1805,7 +1894,6 @@
     });
     sc.querySelector('[data-act="go"]').onclick = startStage;
     sc.querySelector('[data-act="exit"]').onclick = exit;
-    const cl = sc.querySelector('[data-act="classic"]'); cl && (cl.onclick = () => { const o = G.opts; exit(true); o.onClassic(); });
   }
 
   /* ---------- post: HDR target → bloom pyramid → ACES + grade + vignette ---------- */
@@ -1832,8 +1920,8 @@
       vec3 srgb(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c)); }
       void main(){
         vec3 c = texture2D(t, vUv).rgb;
-        vec2 rd = vUv - vec2(.5, .46); float rb = spd * smoothstep(.22, .7, length(rd)) * .055;   // speed blur towards the edges of the screen
-        if (rb > .0015) { for (int i = 1; i < 6; i++) c += texture2D(t, vUv - rd * rb * float(i) / 5.).rgb; c /= 6.; }
+        vec2 rd = vUv - vec2(.5, .46); float rb = spd * smoothstep(.26, .75, length(rd)) * .03;   // speed blur towards the edges of the screen
+        if (rb > .001) { float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); for (int i = 0; i < 6; i++) c += texture2D(t, vUv - rd * rb * (float(i) + jit) / 6.).rgb; c /= 7.; }
         vec3 bl = texture2D(b0, vUv).rgb * .32 + texture2D(b1, vUv).rgb * .26 + texture2D(b2, vUv).rgb * .2;
         if (nb > 3) bl += texture2D(b3, vUv).rgb * .14 + texture2D(b4, vUv).rgb * .1;
         c += bl * bloom;
@@ -1887,10 +1975,19 @@
   function disposeWorld() {
     if (scene) scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.map && m.map.dispose(); m.dispose(); }); });
     disposables.forEach(d => d.dispose && d.dispose()); disposables.length = 0;
-    pmremRT && pmremRT.dispose(); pmremRT = null; scene = null; W3 = null; carObj = null; fx = null; miniBase = null;
+    pmremRT && pmremRT.dispose(); pmremRT = null; scene = null; W3 = null; carObj = null; fx = null; miniBase = null; GH.obj = GH.run = GH.at = null;
   }
+  // phones: full screen in landscape while driving, and keep the screen awake. All optional, so failures are ignored
+  let wake = null;
+  function goFull() {
+    if (!touchDevice || G.set.full === false) return;
+    const so = window.screen.orientation, lock = () => { try { const p = so && so.lock && so.lock('landscape'); p && p.catch(() => {}); } catch (_) {} };
+    if (document.fullscreenElement) return lock();
+    try { const p = root.requestFullscreen && root.requestFullscreen({ navigationUI: 'hide' }); p && p.then(lock, () => {}); } catch (_) {}
+  }
+  const awake = on => { try { if (on && !wake && navigator.wakeLock) navigator.wakeLock.request('screen').then(w => { wake = w; w.addEventListener('release', () => { wake = null; }); }, () => {}); else if (!on && wake) wake.release().catch(() => {}); } catch (_) {} };
   async function startStage() {
-    G.state = 'loading';
+    goFull(); G.state = 'loading';
     screen(`<div class="loading" role="status"><i></i><span data-e2="msg">Building the ${isSprint(G.stageK) ? 'sprint' : 'stage'}…</span></div>`);
     const say = m => { const e = els.screen.querySelector('[data-e2="msg"]'); e && (e.textContent = m); };
     try {
@@ -1902,7 +1999,7 @@
       disposeWorld();
       const q = quality(); G.q = q;
       renderer.setPixelRatio(q.dpr); resize();
-      G.S = S; buildScene(S, q); G.tg = stageTargets(); post && post.grade(G.set.wx); carObj = buildCar(); fx = buildFX(q); buildMini();
+      G.S = S; buildScene(S, q); G.tg = stageTargets(); post && post.grade(G.set.wx); carObj = buildCar(); buildGhost(); fx = buildFX(q); buildMini();
       els.ttl.textContent = `${G.opts.label} · ${stName()}`;
       els.road.innerHTML = S.st.ref || S.st.road ? `${S.st.ref ? `<span class="ref">${escH(S.st.ref)}</span>` : ''}<span>${escH(S.st.road || '')}</span>` : '';
       say('Warming up the engine…'); await renderer.compileAsync(scene, camera);
@@ -1916,29 +2013,31 @@
     }
   }
   function begin() {
-    audioInit(); screen(''); root.focus({ preventScroll: true });
+    audioInit(); awake(true); screen(''); root.focus({ preventScroll: true });
     resetCar(G.S.iStart - 14, 1.75); resetScore(); cam.init = false; acc = 0;
     if (fx) { fx.P.forEach(p => p.life = 0); fx.sk.C.fill(0); fx.sk.geo.attributes.color.needsUpdate = true; }
-    G.t = 0; G.cd = 3.2; G.lastCd = 4; G.state = 'countdown'; G.endShown = false; root.classList.add('cdn');
+    loadGhost(); G.t = G.pen = G.resets = 0; G.cd = 3.2; G.lastCd = 4; G.state = 'countdown'; G.endShown = false; root.classList.add('cdn');
     Object.keys(keys).forEach(k => keys[k] = false);
   }
   function finish() {
-    G.state = 'finished'; G.finT = performance.now(); breakCombo(false);
+    recordGhost(true); G.state = 'finished'; G.finT = performance.now(); breakCombo(false);
     toast('Stage complete!', 'good'); [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => blip(f, .3, .1, 'triangle'), i * 110));
   }
   function showEnd() {
     G.state = 'end';
     const prev = bestOf(), t = G.t, d = SC.total, pbT = !prev.time || t < prev.time, pbD = !prev.drift || d > prev.drift;
     store.set(bestKey(), { time: pbT ? t : prev.time, drift: pbD ? d : prev.drift });
+    if (pbT) saveGhost();
     const mt = medalT(t), md = medalD(d), first = !prev.time;
     const upT = mt < 0 ? 2 : mt - 1, upD = md < 0 ? 2 : md - 1;   // next medal up
     const goal = upD >= 0 ? `${(G.tg.drift[upD] - d).toLocaleString()} more drift points for ${MEDALS[upD][1].toLowerCase()} ${MEDALS[upD][0]}` : '';
-    const goalT = upT >= 0 ? `${(t - G.tg.time[upT]).toFixed(1)} s quicker for ${MEDALS[upT][1].toLowerCase()} ${MEDALS[upT][0]}` : '';
+    const goalT = upT >= 0 && t > G.tg.time[upT] ? `${(t - G.tg.time[upT]).toFixed(1)} s quicker for ${MEDALS[upT][1].toLowerCase()} ${MEDALS[upT][0]}` : '';
     const nextK = G.stageK + 1 < G.R.stages.length ? G.stageK + 1 : null;
     screen(`<div class="panel sm">
       <div class="eb">${stName()} complete · ${escH(G.opts.label)}</div>
       <h2>${first ? 'You made it!' : pbT || pbD ? 'New personal best!' : 'So close. Again?'}</h2>
       <div class="res"><div><b>${mt >= 0 ? MEDALS[mt][0] + ' ' : ''}${fmt(t)}</b><span>time${pbT && !first ? ' ★ best' : ''}</span></div><div><b>${md >= 0 ? MEDALS[md][0] + ' ' : ''}${d.toLocaleString()}</b><span>drift points${pbD && !first ? ' ★ best' : ''}</span></div><div><b>${SC.best.toLocaleString()}</b><span>best combo</span></div></div>
+      ${G.pen ? `<p>Includes ${G.pen} s of penalties${G.resets && t <= G.tg.time[0] ? '. Gold needs a run without being put back on the road' : ''}.</p>` : ''}
       ${goal || goalT ? `<p class="pb">Next: ${[goalT, goal].filter(Boolean).join(', or ')}.</p>` : '<p class="pb">Double gold. Nothing left to prove on this one.</p>'}
       <p>${prev.time ? `Previous best: ${fmt(prev.time)} · ${(prev.drift || 0).toLocaleString()} pts` : 'First run on this stage.'} ${G.S.st.km.toFixed(1)} km of real ${escH(G.S.st.ref || 'road')}${G.S.st.hairpins ? `, ${G.S.st.hairpins} hairpin${G.S.st.hairpins > 1 ? 's' : ''}` : ''}.</p>
       <div class="row"><button class="go" type="button" data-act="again" data-focus>Retry ↻</button>${nextK != null ? `<button class="ghost" type="button" data-act="next">${isSprint(G.stageK) ? 'Full stages' : 'Next stage'} ▶</button>` : ''}<button class="ghost" type="button" data-act="garage">${isSprint(G.stageK) ? 'Options' : 'Stages'}</button><button class="ghost" type="button" data-act="exit">Exit</button></div>
@@ -1950,7 +2049,7 @@
     sc.querySelector('[data-act="exit"]').onclick = () => exit();
   }
   function togglePause(force) {
-    if (G.state === 'paused' && force !== true) { G.state = G.prev; screen(''); root.focus({ preventScroll: true }); lastT = performance.now(); return; }
+    if (G.state === 'paused' && force !== true) { G.state = G.prev; awake(true); screen(''); root.focus({ preventScroll: true }); lastT = performance.now(); return; }
     if (G.state !== 'drive' && G.state !== 'countdown') return;
     G.prev = G.state; G.state = 'paused'; Object.keys(keys).forEach(k => keys[k] = false); Object.keys(touchIn).forEach(k => touchIn[k] = 0);
     screen(`<div class="panel sm" style="text-align:center"><div class="eb">Paused · ${fmt(G.t)}</div><h2>Chai break ☕</h2>
@@ -1979,6 +2078,7 @@
     screen(`<div class="loading" role="status"><i></i><span data-e2="msg">Starting the engine…</span></div>`);
     const say = m => { const e = els.screen.querySelector('[data-e2="msg"]'); e && (e.textContent = m); };
     try {
+      if (!supported()) { screen(`<div class="panel sm"><div class="eb">Couldn't start</div><h2>This browser can't draw 3D</h2><p>The game needs WebGL. Try the latest Chrome, or turn on hardware acceleration in the browser's settings.</p><div class="row"><button class="ghost" type="button" data-act="exit" data-focus>Back</button></div></div>`); els.screen.querySelector('[data-act="exit"]').onclick = () => exit(); return; }
       await loadThree();
       if (!renderer) {
         const q = quality();
@@ -1998,15 +2098,14 @@
       showGarage();
     } catch (e) {
       console.error(e);
-      screen(`<div class="panel sm"><div class="eb">Couldn't start</div><h2>The 3D game didn't load</h2><p>${escH(e.message || String(e))}. Check your connection${opts.onClassic ? ', or play the classic 2D version' : ''}.</p><div class="row"><button class="go" type="button" data-act="retry" data-focus>Try again</button>${opts.onClassic ? '<button class="ghost" type="button" data-act="classic">Classic 2D</button>' : ''}<button class="ghost" type="button" data-act="exit">Back</button></div></div>`);
+      screen(`<div class="panel sm"><div class="eb">Couldn't start</div><h2>The 3D game didn't load</h2><p>${escH(e.message || String(e))}. Check your connection.</p><div class="row"><button class="go" type="button" data-act="retry" data-focus>Try again</button><button class="ghost" type="button" data-act="exit">Back</button></div></div>`);
       els.screen.querySelector('[data-act="retry"]').onclick = () => start(opts);
-      const cl = els.screen.querySelector('[data-act="classic"]'); cl && (cl.onclick = () => { exit(true); opts.onClassic(); });
       els.screen.querySelector('[data-act="exit"]').onclick = () => exit();
     }
   }
   function exit(silent) {
     if (!root || root.hidden) return;
-    root.hidden = true; G.state = 'idle'; cancelAnimationFrame(raf);
+    root.hidden = true; G.state = 'idle'; cancelAnimationFrame(raf); awake(false); if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
     Object.keys(keys).forEach(k => keys[k] = false); Object.keys(touchIn).forEach(k => touchIn[k] = 0);
     disposeWorld(); if (renderer) { renderer.renderLists.dispose(); }
     if (AU.ac) { audioUpdate(false); setTimeout(() => AU.ac && AU.ac.suspend && AU.ac.suspend(), 250); }
@@ -2015,6 +2114,6 @@
   }
   function supported() { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (_) { return false; } }
 
-  window.Drift3D = { start, exit, supported, get active() { return !!root && !root.hidden; } };
+  window.Drift3D = { start, exit, get active() { return !!root && !root.hidden; } };
   if (/[?&]dgdebug\b/.test(location.search)) window.__d3 = { G, C, SC, get W3() { return W3; }, get scene() { return scene; }, get renderer() { return renderer; }, get camera() { return camera; }, get post() { return post; }, keys, touchIn };
 })();
